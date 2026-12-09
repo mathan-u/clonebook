@@ -66,3 +66,14 @@ def test_find(tmp_path):
     assert s.find("ALPHA")[0] == "github.com/o/alpha"
     assert s.find("dup") is None
     assert s.find("nope") is None
+
+
+def test_set_fields_clears_values(tmp_path):
+    s = Store(tmp_path/"s.json"); s.load()
+    s.upsert("x", path="/p", why="old", source_url="https://a.b", tags=["t"])
+    s.set_fields("x", why="", source_url="", tags=[])
+    r = Store(tmp_path/"s.json"); r.load(); e = r.repos["x"]
+    assert (e["why"], e["source_url"], e["tags"], e["path"]) == ("", "", [], "/p")
+    import pytest
+    with pytest.raises(TypeError):
+        s.set_fields("x", bogus=1)

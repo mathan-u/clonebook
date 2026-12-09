@@ -60,6 +60,14 @@ def build_parser() -> argparse.ArgumentParser:
     hs.add_parser("install")
     hs.add_parser("uninstall")
     hs.add_parser("status")
+
+    p = sub.add_parser("ui", help="open the local dashboard")
+    p.add_argument("--no-scan", action="store_true", help="use the last scan")
+    p.add_argument("--port", type=int, default=0)
+    p.add_argument("--no-open", action="store_true", help="do not open a browser")
+
+    p = sub.add_parser("html", help="write a static, read-only dashboard file")
+    p.add_argument("-o", "--output", default="clonebook.html")
     return parser
 
 
@@ -96,16 +104,9 @@ def _cmd_scan(args) -> int:
 
 
 def _cmd_list(args) -> int:
-    last = core.data_dir() / "last_scan.json"
-    rows = core._read_json(last, None)
-    if not isinstance(rows, list):
+    rows = core.last_rows(core.open_store())
+    if rows is None:
         rows = core.scan_all(core.open_store(), core.get_roots(), args.offline)
-    else:  # overlay edits (notes, records) made since the last scan
-        repos = core.open_store().repos
-        rows = [{**r, **repos.get(r.get("id"), {})} for r in rows]
-        have = {r.get("id") for r in rows}
-        rows += [core.entry_row(rid, e) for rid, e in repos.items() if rid not in have]
-        rows.sort(key=lambda r: r["name"].lower())
     if args.needs_why:
         rows = [r for r in rows if not r.get("why") and not r.get("gone")]
     if args.idle:
@@ -213,7 +214,51 @@ def _cmd_hook(args) -> int:
     return 0
 
 
-_COMMANDS = {"hook": _cmd_hook, "scan": _cmd_scan, "list": _cmd_list, "record": _cmd_record,
+def _rows_provider(args, scan: bool):
+    def provider() -> list[dict]:
+        store = core.open_store()
+        rows = None if scan else core.last_rows(store)
+        return rows if rows is not None else core.scan_all(store, core.get_roots(), args.offline)
+    return provider
+
+
+def _cmd_ui(args) -> int:
+    import secrets
+    import webbrowser
+    from clonebook import server
+    store = core.open_store()
+    token = secrets.token_urlsafe(24)
+    first = [not args.no_scan]
+
+    def provider() -> list[dict]:
+        scan = first[0]
+        first[0] = True  # later calls (Rescan) always scan
+        return _rows_provider(args, scan)()
+    srv = server.make_server(store, provider, token, args.port)
+    port = srv.server_address[1]
+    url = f"http://127.0.0.1:{port}/"
+    print(f"clonebook dashboard: {url}  (Ctrl-C to stop)", flush=True)
+    if not args.no_open:
+        webbrowser.open(url)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+    return 0
+
+
+def _cmd_html(args) -> int:
+    from clonebook import server
+    rows = _rows_provider(args, scan=False)()
+    out = Path(args.output)
+    out.write_text(server.render(rows, None), encoding="utf-8")
+    print(f"Wrote {out}")
+    return 0
+
+
+_COMMANDS = {"ui": _cmd_ui, "html": _cmd_html, "hook": _cmd_hook, "scan": _cmd_scan, "list": _cmd_list, "record": _cmd_record,
              "note": _cmd_note, "clone": _cmd_clone, "roots": _cmd_roots}
 
 

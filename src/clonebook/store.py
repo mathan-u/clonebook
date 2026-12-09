@@ -169,6 +169,21 @@ class Store:
             self.save()
             return entry
 
+    def set_fields(self, rid: str, **fields) -> dict:
+        """Like upsert, but assigns values verbatim (empty values included)."""
+        unknown = set(fields) - set(_new_entry(""))
+        if unknown:
+            raise TypeError(f"unknown entry fields: {sorted(unknown)}")
+        with self._lock():
+            self.repos = self._read()
+            entry = self.repos.get(rid)
+            if entry is None:
+                entry = _new_entry(datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+                self.repos[rid] = entry
+            entry.update(fields)
+            self.save()
+            return entry
+
     def find(self, query: str) -> tuple[str, dict] | None:
         if query in self.repos:
             return query, self.repos[query]

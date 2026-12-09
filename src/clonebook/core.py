@@ -180,3 +180,17 @@ def record(store: Store, path: Path, via: str, source_url: str = "", why: str = 
             fields.update(summary=text, summary_from=src)
             _write_json(cache_file, cache)
     return store.upsert(rid, **fields)
+
+
+def last_rows(store: Store) -> list[dict] | None:
+    """Rows from the last scan with later store edits overlaid; None if never scanned."""
+    rows = _read_json(data_dir() / "last_scan.json", None)
+    if not isinstance(rows, list):
+        return None
+    store.load()
+    repos = store.repos
+    rows = [{**r, **repos.get(r.get("id"), {})} for r in rows]
+    have = {r.get("id") for r in rows}
+    rows += [entry_row(rid, e) for rid, e in repos.items() if rid not in have]
+    rows.sort(key=lambda r: r["name"].lower())
+    return rows
