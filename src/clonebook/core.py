@@ -1,0 +1,169 @@
+"""Shared logic for the CLI, the web dashboard and the git hook."""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+from typing import Sequence
+
+from clonebook.describe import describe
+from clonebook.paths import data_dir, default_roots
+from clonebook.scan import find_repos, repo_facts
+from clonebook.store import Store, repo_id, normalize_remote
+
+_URL_USERINFO = re.compile(r"^([a-z][a-z0-9+.-]*://)[^/@]*@", re.I)
+
+
+def strip_credentials(url: str | None) -> str | None:
+    """Drop any `user:pass@` from a scheme:// remote URL."""
+    if not url:
+        return url
+    return _URL_USERINFO.sub(r"\1", url)
+
+
+def store_path() -> Path:
+    return data_dir() / "store.json"
+
+
+def open_store() -> Store:
+    s = Store(store_path())
+    s.load()
+    return s
+
+
+def _read_json(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def _write_json(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def load_config() -> dict:
+    cfg = _read_json(data_dir() / "config.json", {})
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def save_config(cfg: dict) -> None:
+    _write_json(data_dir() / "config.json", cfg)
+
+
+def get_roots() -> list[Path]:
+    roots = load_config().get("roots")
+    if roots is None:
+        return default_roots(Path.home())
+    return [Path(r) for r in roots]
+
+
+def safe_to_delete(facts: dict) -> tuple[bool, str]:
+    if facts.get("kind") != "git":
+        return False, "ZIP download — no tracked copy on GitHub"
+    dirty = facts.get("dirty")
+    if dirty:
+        return False, f"{dirty} uncommitted files"
+    ahead = facts.get("ahead")
+    if ahead:
+        return False, f"{ahead} unpushed commits"
+    if not facts.get("has_upstream"):
+        return False, "no upstream — local work may exist"
+    return True, ""
+
+
+def _load_cache(path: Path) -> dict:
+    cache = _read_json(path, {})
+    return cache if isinstance(cache, dict) else {}
+
+
+def _row(rid: str, entry: dict, facts: dict, gone: bool) -> dict:
+    row = {**entry, **facts, "id": rid, "gone": gone,
+           "name": Path(entry.get("path", "")).name}
+    row["remote"] = strip_credentials(row.get("remote"))
+    row["safe_to_delete"], row["unsafe_reason"] = safe_to_delete(row)
+    return row
+
+
+def scan_all(store: Store, roots: list[Path], offline: bool) -> list[dict]:
+    cache_file = data_dir() / "gh-cache.json"
+    cache = _load_cache(cache_file)
+    store.load()
+    seen: dict[str, dict] = {}
+    for p, kind in find_repos(roots, home=Path.home()):
+        facts = repo_facts(p, kind)
+        facts["remote"] = strip_credentials(facts.get("remote"))
+        rid = repo_id(facts["remote"], p)
+        if rid in seen:  # another checkout of the same remote: keep the first path
+            continue
+        existing = store.repos.get(rid)
+        fields: dict = {"path": str(p), "remote": facts["remote"], "kind": kind}
+        if existing is None:
+            fields["added_via"] = "scan"
+        if not (existing or {}).get("summary"):
+            summary, src = describe(p, normalize_remote(facts["remote"]), cache, offline)
+            if summary:
+                fields.update(summary=summary, summary_from=src)
+        entry = store.upsert(rid, **fields)
+        seen[rid] = _row(rid, entry, {**facts, "kind": kind}, False)
+    rows = list(seen.values())
+    for rid, entry in store.repos.items():
+        if rid in seen:
+            continue
+        path = Path(entry.get("path", ""))
+        if entry.get("path") and path.exists():
+            kind = entry.get("kind") or "git"
+            rows.append(_row(rid, entry, repo_facts(path, kind), False))
+        else:
+            facts = {"remote": entry.get("remote"), "last_commit": None,
+                     "last_touched": None, "dirty": None, "ahead": None,
+                     "behind": None, "has_upstream": False, "size": None,
+                     "run": "", "status": "forgotten"}
+            row = _row(rid, entry, facts, True)
+            row["safe_to_delete"], row["unsafe_reason"] = False, "folder no longer exists"
+            rows.append(row)
+    rows.sort(key=lambda r: r["name"].lower())
+    _write_json(cache_file, cache)
+    _write_json(data_dir() / "last_scan.json", rows)
+    return rows
+
+
+def record(store: Store, path: Path, via: str, source_url: str = "", why: str = "",
+           summary: str = "", source_label: str = "", tags: Sequence[str] = (),
+           offline: bool = False) -> dict:
+    path = Path(path).resolve()
+    kind = "git" if (path / ".git").exists() else "zip"
+    remote = None
+    if kind == "git":
+        try:
+            r = subprocess.run(["git", "-C", str(path), "remote", "get-url", "origin"],
+                               capture_output=True, text=True, timeout=20)
+            if r.returncode == 0:
+                remote = strip_credentials(r.stdout.strip()) or None
+        except Exception:
+            pass
+    rid = repo_id(remote, path)
+    store.load()
+    existing = store.repos.get(rid)
+    fields: dict = {"path": str(path), "remote": remote, "kind": kind}
+    if existing is None:
+        fields["added_via"] = via
+    for k, v in (("source_url", source_url), ("why", why), ("source_label", source_label)):
+        if v:
+            fields[k] = v
+    if tags:
+        merged = list((existing or {}).get("tags") or [])
+        merged += [t for t in tags if t not in merged]
+        fields["tags"] = merged
+    if summary:
+        fields.update(summary=summary, summary_from="assistant" if via == "assistant" else "user")
+    elif not (existing or {}).get("summary"):
+        cache_file = data_dir() / "gh-cache.json"
+        cache = _load_cache(cache_file)
+        text, src = describe(path, normalize_remote(remote), cache, offline)
+        if text:
+            fields.update(summary=text, summary_from=src)
+            _write_json(cache_file, cache)
+    return store.upsert(rid, **fields)

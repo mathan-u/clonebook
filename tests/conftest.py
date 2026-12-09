@@ -60,3 +60,15 @@ def tree(tmp_path):
     yield home
     if chmod:
         locked.chmod(0o755)
+
+
+@pytest.fixture
+def cb_home(tmp_path, monkeypatch):
+    """Isolated clonebook data dir and fake HOME so tests never touch the real one."""
+    data = tmp_path / "cbdata"
+    fake_home = tmp_path / "fakehome"
+    fake_home.mkdir()
+    monkeypatch.setenv("CLONEBOOK_HOME", str(data))
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    return data

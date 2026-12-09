@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
 
 from clonebook import __version__
+from clonebook import core
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -10,12 +15,171 @@ def build_parser() -> argparse.ArgumentParser:
         prog="clonebook",
         description="Track GitHub repositories you have downloaded.",
     )
-    parser.add_argument(
-        "--version",
-        action="version",
-        version=f"clonebook {__version__}",
-    )
+    parser.add_argument("--version", action="version", version=f"clonebook {__version__}")
+    parser.add_argument("--offline", action="store_true", help="never call the network")
+    sub = parser.add_subparsers(dest="cmd")
+
+    sub.add_parser("scan", help="find repos and refresh the list")
+
+    p = sub.add_parser("list", help="show known repos")
+    p.add_argument("--needs-why", action="store_true")
+    p.add_argument("--idle", action="store_true")
+    p.add_argument("--zip", action="store_true")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("record", help="remember a repo")
+    p.add_argument("path")
+    p.add_argument("--via", default="manual")
+    p.add_argument("--from", dest="source_url", default="")
+    p.add_argument("--why", default="")
+    p.add_argument("--summary", default="")
+    p.add_argument("--label", default="")
+
+    p = sub.add_parser("note", help="add why/source to a repo")
+    p.add_argument("query")
+    p.add_argument("--why", default="")
+    p.add_argument("--from", dest="source_url", default="")
+    p.add_argument("--label", default="")
+    p.add_argument("--tag", action="append", default=[])
+
+    p = sub.add_parser("clone", help="git clone and remember it")
+    p.add_argument("url")
+    p.add_argument("dest", nargs="?")
+    p.add_argument("--from", dest="source_url", default="")
+    p.add_argument("--why", default="")
+    p.add_argument("--label", default="")
+
+    p = sub.add_parser("roots", help="manage scan folders")
+    rs = p.add_subparsers(dest="roots_cmd", required=True)
+    rs.add_parser("list")
+    rs.add_parser("add").add_argument("path")
+    rs.add_parser("remove").add_argument("path")
     return parser
+
+
+def _human(n) -> str:
+    if n is None:
+        return "-"
+    n = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024:
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} TB"
+
+
+def _trunc(s: str, n: int = 40) -> str:
+    s = s or ""
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def _print_table(rows: list[dict]) -> None:
+    if not rows:
+        print("No repos found.")
+        return
+    width = max(len(r["name"]) for r in rows)
+    for r in rows:
+        print(f"{r['name']:<{width}}  {r['status']:<10}  {_human(r['size']):>9}  "
+              f"{_trunc(r.get('why', ''))}")
+
+
+def _cmd_scan(args) -> int:
+    rows = core.scan_all(core.open_store(), core.get_roots(), args.offline)
+    print(f"Found {len(rows)} repos.")
+    return 0
+
+
+def _cmd_list(args) -> int:
+    last = core.data_dir() / "last_scan.json"
+    rows = core._read_json(last, None)
+    if not isinstance(rows, list):
+        rows = core.scan_all(core.open_store(), core.get_roots(), args.offline)
+    else:  # overlay edits (notes, records) made since the last scan
+        repos = core.open_store().repos
+        rows = [{**r, **repos.get(r.get("id"), {})} for r in rows]
+    if args.needs_why:
+        rows = [r for r in rows if not r.get("why") and not r.get("gone")]
+    if args.idle:
+        rows = [r for r in rows if r.get("status") in ("idle", "forgotten")]
+    if args.zip:
+        rows = [r for r in rows if r.get("kind") == "zip"]
+    if args.json:
+        print(json.dumps(rows))
+    else:
+        _print_table(rows)
+    return 0
+
+
+def _cmd_record(args) -> int:
+    path = Path(args.path)
+    if not path.exists():
+        print(f"clonebook: path does not exist: {path}", file=sys.stderr)
+        return 1
+    entry = core.record(core.open_store(), path, args.via, args.source_url, args.why,
+                        args.summary, args.label, offline=args.offline)
+    print(f"Recorded {entry['path']}")
+    return 0
+
+
+def _cmd_note(args) -> int:
+    store = core.open_store()
+    hit = store.find(args.query)
+    if hit is None:
+        print(f"clonebook: no repo matches '{args.query}'", file=sys.stderr)
+        return 1
+    rid, entry = hit
+    fields: dict = {}
+    for key, val in (("why", args.why), ("source_url", args.source_url),
+                     ("source_label", args.label)):
+        if val:
+            fields[key] = val
+    if args.tag:
+        tags = list(entry.get("tags") or [])
+        tags += [t for t in args.tag if t not in tags]
+        fields["tags"] = tags
+    store.upsert(rid, **fields)
+    print(f"Noted {entry.get('path', rid)}")
+    return 0
+
+
+def _cmd_clone(args) -> int:
+    dest = args.dest or args.url.rstrip("/").replace("\\", "/").rsplit("/", 1)[-1] \
+        .rsplit(":", 1)[-1].removesuffix(".git")
+    cmd = ["git", "clone", args.url] + ([args.dest] if args.dest else [])
+    rc = subprocess.run(cmd).returncode
+    if rc != 0:
+        return rc
+    why = args.why
+    if not why and sys.stdin.isatty():
+        why = input("Why are you grabbing this? (Enter to skip): ").strip()
+    core.record(core.open_store(), Path(dest), "cli", args.source_url, why,
+                source_label=args.label, offline=args.offline)
+    return 0
+
+
+def _cmd_roots(args) -> int:
+    cfg = core.load_config()
+    if args.roots_cmd == "list":
+        for r in core.get_roots():
+            print(r)
+        return 0
+    target = str(Path(args.path).resolve())
+    if args.roots_cmd == "add":
+        roots = cfg.get("roots")
+        if roots is None:
+            roots = [str(Path.home())]
+        if target not in roots:
+            roots.append(target)
+        cfg["roots"] = roots
+    else:
+        cfg["roots"] = [r for r in (cfg.get("roots") or [str(Path.home())])
+                        if str(Path(r).resolve()) != target]
+    core.save_config(cfg)
+    return 0
+
+
+_COMMANDS = {"scan": _cmd_scan, "list": _cmd_list, "record": _cmd_record,
+             "note": _cmd_note, "clone": _cmd_clone, "roots": _cmd_roots}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -24,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 0
-    del args  # no subcommands yet; later tasks add them
-    parser.print_help()
-    return 0
+    if not args.cmd:
+        parser.print_help()
+        return 0
+    return _COMMANDS[args.cmd](args)
