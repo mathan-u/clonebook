@@ -1,0 +1,124 @@
+# clonebook
+
+**You saw a cool GitHub repo in a reel, cloned it, and forgot why. clonebook remembers.**
+
+It finds every GitHub repo you have downloaded, explains each one in plain words,
+remembers where you found it (like an Instagram reel link) and why you wanted it, and
+shows it all in a simple dashboard on your own computer. Nothing is uploaded anywhere.
+
+![The clonebook dashboard](docs/screenshot.png)
+
+## Install
+
+clonebook needs **git** and **Python 3.9 or newer**. It has no other dependencies.
+
+```
+pipx install clonebook
+# or
+uv tool install clonebook
+```
+
+## 60-second quick start
+
+```
+clonebook scan          # find the repos already on your computer
+clonebook ui            # open the dashboard in your browser
+clonebook hook install  # from now on, every `git clone` is remembered automatically
+```
+
+In the dashboard, every repo without a reason shows a "Why did you get this?" box. Type
+a few words, paste the link you found it through, done.
+
+## Four ways clonebook learns *why* you got a repo
+
+1. **Automatically, when you clone (git hook).** After `clonebook hook install`, a plain
+   `git clone` is recorded by itself, with no extra typing.
+2. **Clone with a note.**
+   ```
+   clonebook clone https://github.com/owner/repo --from https://instagram.com/reel/abc --why "Study system design"
+   ```
+3. **Ask your AI assistant.** Install the Claude Code skill (below), or paste
+   [`docs/AGENTS-snippet.md`](docs/AGENTS-snippet.md) into your `AGENTS.md`. When you say
+   "clone this repo, I saw it in this reel", the assistant records the link and your reason.
+4. **After the fact.** For repos you cloned long ago, use the dashboard's "why" prompt, or
+   ```
+   clonebook note system-design-primer --from https://instagram.com/reel/abc --label "@creator reel" --why "Study system design"
+   ```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `clonebook scan` | Find repos in your scan folders and refresh the list |
+| `clonebook ui [--no-scan] [--no-open] [--port N]` | Open the dashboard |
+| `clonebook list [--needs-why] [--idle] [--zip] [--json]` | Show known repos in the terminal |
+| `clonebook clone URL [DEST] [--from LINK] [--why TEXT] [--label TEXT]` | `git clone`, then remember it |
+| `clonebook record PATH [--via V] [--from LINK] [--why TEXT] [--summary TEXT]` | Remember a repo that is already on disk |
+| `clonebook note NAME [--why TEXT] [--from LINK] [--label TEXT] [--tag T]` | Add a reason, source or tag to a known repo |
+| `clonebook roots list / add PATH / remove PATH` | Choose which folders are scanned (default: your home folder) |
+| `clonebook hook install / uninstall / status` | Turn automatic recording of `git clone` on or off |
+| `clonebook html [-o FILE]` | Write a read-only dashboard snapshot you can open or share |
+| `clonebook --offline ...` | Never touch the network |
+
+## Privacy and safety
+
+**Network.** clonebook asks the public GitHub API for each repo's one-line description
+(no login, results cached). That means the owner/name of each repo with a GitHub remote is
+sent to api.github.com, **including private repos**. Nothing else is sent, and no code,
+paths or notes ever leave your machine. Use `--offline` to turn it off completely; clonebook
+then falls back to the first paragraph of the repo's README.
+
+**What it changes on your machine.**
+- It keeps its own data in one folder: `~/Library/Application Support/clonebook` (macOS),
+  `~/.local/share/clonebook` or `$XDG_DATA_HOME/clonebook` (Linux), `%APPDATA%\clonebook`
+  (Windows). Set `CLONEBOOK_HOME` to put it somewhere else.
+- `clonebook hook install` is the only thing that touches your git setup: it sets git's global
+  `init.templateDir` to a small clonebook template containing a `post-checkout` hook. If you
+  already had a template directory, it is copied at install time and your old hook still runs.
+  `clonebook hook uninstall` puts your previous setting back (or removes the setting if there was none).
+- It **never deletes or modifies your repos.** "Safe to delete" is only a hint; you delete things yourself.
+
+**The dashboard** listens on `127.0.0.1` only (not reachable from other computers), and every
+change needs a random token that exists only in the page it served you.
+
+## Claude Code plugin
+
+```
+/plugin marketplace add <owner>/clonebook
+/plugin install clonebook@clonebook
+```
+
+`<owner>` is a placeholder: replace it with the GitHub account that hosts this repo. The
+plugin teaches Claude to run `clonebook record` after it clones a repo for you. It needs the
+`clonebook` command installed (see Install).
+
+## FAQ
+
+**Where is my data?** In the data folder listed above: `store.json` (your notes) plus small caches.
+Run `clonebook roots list` to see which folders are scanned.
+
+**How is "safe to delete" decided?** A repo is marked safe only if it is a real git clone with
+no uncommitted changes, nothing unpushed, and an upstream branch to get it back from. ZIP
+downloads, repos with local changes, and repos with no upstream are never marked safe, and the
+dashboard shows the reason.
+
+**Does it work on Windows?** Yes. Git for Windows runs the hook through its bundled bash, so
+install Git for Windows. Data lives in `%APPDATA%\clonebook`.
+
+**The hook did not record one of my clones.** The hook only records clones whose remote is named
+`origin`, and it skips clones made with `--separate-git-dir`. `clonebook scan` still finds those.
+
+**I already use a git template directory.** `hook install` copies it into clonebook's template and
+chains to any existing `post-checkout`. `hook uninstall` restores your original setting.
+
+**Can I use it without the hook?** Yes. `scan` plus the dashboard's "why" prompts is enough.
+
+## Development
+
+```
+python -m venv .venv && .venv/bin/pip install -e . pytest
+.venv/bin/pytest -q
+python scripts/demo_data.py demo.html   # fake-data dashboard, used for the screenshot
+```
+
+MIT licensed.
