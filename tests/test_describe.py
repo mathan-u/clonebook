@@ -76,18 +76,65 @@ def test_stale_cache_refetches():
     assert cache["github.com/o/r"]["v"] == "new"
 
 
-def test_miss_is_cached():
+def test_error_does_not_cache_repo_entry():
+    def fetch(url):
+        raise OSError("nope")
+
+    cache = {}
+    assert github_description("github.com/o/r", cache, fetch=fetch) is None
+    assert "github.com/o/r" not in cache
+
+
+def test_genuine_empty_description_is_cached():
     calls = []
 
     def fetch(url):
         calls.append(url)
-        raise OSError("nope")
+        return {"description": None}
 
     cache = {}
     assert github_description("github.com/o/r", cache, fetch=fetch) is None
     assert github_description("github.com/o/r", cache, fetch=fetch) is None
     assert len(calls) == 1
-    assert cache["github.com/o/r"]["v"] is None
+
+
+def test_error_returns_stale_value():
+    cache = {"github.com/o/r": {"t": time.time() - 8 * 86400, "v": "old"}}
+
+    def fetch(url):
+        raise OSError("403")
+
+    assert github_description("github.com/o/r", cache, fetch=fetch) == "old"
+    assert cache["github.com/o/r"]["v"] == "old"
+
+
+def test_error_sets_backoff_and_skips_other_repos():
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        raise OSError("403")
+
+    cache = {}
+    assert github_description("github.com/o/a", cache, fetch=fetch, now=1000.0) is None
+    assert cache["_backoff_until"] == 1000.0 + 3600
+    assert github_description("github.com/o/b", cache, fetch=fetch, now=1500.0) is None
+    assert len(calls) == 1
+
+
+def test_backoff_expired_fetches_again():
+    cache = {"_backoff_until": 4600.0}
+    fetch = lambda url: {"description": "back"}
+    assert github_description("github.com/o/a", cache, fetch=fetch, now=4599.0) is None
+    assert github_description("github.com/o/a", cache, fetch=fetch, now=4600.0) == "back"
+
+
+def test_corrupt_entries_do_not_raise():
+    fetch = lambda url: {"description": "ok"}
+    for junk in ("junk", {"v": "x"}, {"t": "yesterday", "v": "x"}, None):
+        cache = {"github.com/o/r": junk}
+        assert github_description("github.com/o/r", cache, fetch=fetch) == "ok"
+    assert github_description("github.com/o/r", {"_backoff_until": "bad"}, fetch=fetch) == "ok"
 
 
 def test_non_github_never_fetches():

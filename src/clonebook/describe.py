@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Callable, Optional, Tuple
 
 CACHE_TTL = 7 * 24 * 3600
+BACKOFF_SECONDS = 3600
 _README_NAMES = ["readme.md", "readme.rst", "readme.txt", "readme"]
 _UNDERLINE = re.compile(r"^[=\-~^*]{2,}$")
 _LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
@@ -90,18 +91,26 @@ def github_description(
         return None
     now = time.time() if now is None else now
     entry = cache.get(norm_remote)
-    if entry and now - entry.get("t", 0) < CACHE_TTL:
-        return entry.get("v")
-    value = None
+    t = entry.get("t") if isinstance(entry, dict) else None
+    valid = isinstance(t, (int, float)) and not isinstance(t, bool)
+    stale = entry.get("v") if valid else None
+    if valid and now - t < CACHE_TTL:
+        return stale
+    backoff = cache.get("_backoff_until", 0)
+    if isinstance(backoff, (int, float)) and now < backoff:
+        return stale
     try:
         parts = norm_remote.split("/")
         data = fetch("https://api.github.com/repos/%s/%s" % (parts[1], parts[2]))
         desc = (data.get("description") or "").strip()
-        if desc:
-            topics = data.get("topics") or []
-            value = desc + (" · topics: " + ", ".join(topics) if topics else "")
     except Exception:
-        value = None
+        # transient failure: keep any old value, pause lookups for an hour
+        cache["_backoff_until"] = now + BACKOFF_SECONDS
+        return stale
+    value = None
+    if desc:
+        topics = data.get("topics") or []
+        value = desc + (" · topics: " + ", ".join(topics) if topics else "")
     cache[norm_remote] = {"t": now, "v": value}
     return value
 
