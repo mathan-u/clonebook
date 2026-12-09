@@ -1,0 +1,228 @@
+"""Find downloaded repositories (git clones and ZIP downloads) and gather facts."""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import re
+import subprocess
+import time
+from pathlib import Path
+
+from .paths import skip_names, skip_paths
+
+_ZIP_NAME = re.compile(r"^.+-(main|master|v?\d+(\.\d+)*)$")
+_MANIFESTS = ("package.json", "pyproject.toml", "requirements.txt", "setup.py",
+              "Cargo.toml", "go.mod", "Makefile")
+_ZIP_DIRS = ("Downloads", "Desktop", "Documents")
+_DAY = 86400
+_MTIME_FILE_LIMIT = 4000
+
+
+def looks_like_zip(p: Path) -> bool:
+    """Heuristic: does this directory look like an extracted GitHub ZIP download?"""
+    if _ZIP_NAME.match(p.name):
+        return True
+    try:
+        names = [e.name for e in os.scandir(p)]
+    except OSError:
+        return False
+    if not any(n.upper().startswith("README") for n in names):
+        return False
+    return any(n in _MANIFESTS or n.endswith(".sln") for n in names)
+
+
+def find_repos(
+    roots: list[Path],
+    max_depth: int = 6,
+    system: str | None = None,
+    home: Path | None = None,
+) -> list[tuple[Path, str]]:
+    """Return (path, "git"|"zip") for every repo found under roots."""
+    system = system if system is not None else platform.system()
+    home = home if home is not None else Path.home()
+    skipped_names = skip_names(system)
+    skipped_paths = set(skip_paths(home, system))
+    zone_roots = {home / d for d in _ZIP_DIRS} | {Path(r) for r in roots if Path(r) != home}
+
+    found: list[tuple[Path, str]] = []
+    seen: set[Path] = set()
+    for root in roots:
+        root = Path(root)
+        in_zone = any(root == z or z in root.parents for z in zone_roots)
+        stack = [(root, 0, in_zone)]
+        while stack:
+            path, depth, zone = stack.pop()
+            if path in seen:
+                continue
+            seen.add(path)
+            try:
+                entries = list(os.scandir(path))
+            except OSError:
+                continue
+            if any(e.name == ".git" for e in entries):
+                found.append((path, "git"))
+                continue
+            if zone and looks_like_zip(path):
+                found.append((path, "zip"))
+                continue
+            if depth >= max_depth:
+                continue
+            for e in entries:
+                try:
+                    if not e.is_dir(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                child = path / e.name
+                if e.name in skipped_names or child in skipped_paths:
+                    continue
+                stack.append((child, depth + 1, zone or child in zone_roots))
+    return sorted(found)
+
+
+def status_for(ts: float | None, now: float) -> str:
+    if ts is None:
+        return "forgotten"
+    age = now - ts
+    if age <= 30 * _DAY:
+        return "active"
+    if age <= 180 * _DAY:
+        return "idle"
+    return "forgotten"
+
+
+def detect_run(p: Path) -> str:
+    """Best-effort guess at how to start a repo. Returns a shell command or ''."""
+    pj = p / "package.json"
+    if pj.exists():
+        try:
+            scripts = json.loads(pj.read_text()).get("scripts", {})
+        except Exception:
+            scripts = {}
+        target = next((s for s in ("dev", "start", "serve") if s in scripts), None)
+        if target:
+            pm = ("pnpm" if (p / "pnpm-lock.yaml").exists() else "yarn" if (p / "yarn.lock").exists()
+                  else "bun" if (p / "bun.lockb").exists() or (p / "bun.lock").exists() else "npm")
+            install = "" if (p / "node_modules").exists() else f"{pm} install && "
+            return f"{install}{pm} run {target}"
+    for c in ("compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"):
+        if (p / c).exists():
+            return "docker compose up"
+    mk = p / "Makefile"
+    if mk.exists():
+        m = re.search(r"^(run|dev|start|serve):", mk.read_text(errors="ignore"), re.M)
+        if m:
+            return f"make {m.group(1)}"
+    if (p / "Cargo.toml").exists():
+        return "cargo run"
+    if (p / "go.mod").exists():
+        return "go run ."
+    for f in ("server.py", "app.py", "main.py"):
+        if (p / f).exists():
+            bindirs = ("Scripts", "bin") if os.name == "nt" else ("bin",)
+            exe = "python.exe" if os.name == "nt" else "python"
+            py = next((str(v) for d in ("venv", ".venv") for b in bindirs
+                       if (v := p / d / b / exe).exists()), "python3")
+            if "streamlit" in (p / f).read_text(errors="ignore")[:4000]:
+                return f"{py} -m streamlit run {f}"
+            return f"{py} {f}"
+    if (p / "index.html").exists():
+        return "open index.html"
+    return ""
+
+
+def _git(p: Path, *args: str) -> str | None:
+    """Run git in p; stripped stdout, or None on any failure or timeout."""
+    try:
+        r = subprocess.run(["git", "-C", str(p), *args], capture_output=True,
+                           text=True, timeout=20)
+    except Exception:
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def _int(s: str | None) -> int | None:
+    try:
+        return int(s) if s else None
+    except ValueError:
+        return None
+
+
+def _dir_size(p: Path) -> int:
+    total = 0
+    stack = [p]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as it:
+                for e in it:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            stack.append(Path(e.path))
+                        else:
+                            total += e.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return total
+
+
+def _newest_mtime(p: Path, skipped: frozenset[str]) -> float | None:
+    newest = None
+    count = 0
+    stack = [p]
+    while stack and count < _MTIME_FILE_LIMIT:
+        try:
+            with os.scandir(stack.pop()) as it:
+                for e in it:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            if e.name != ".git" and e.name not in skipped:
+                                stack.append(Path(e.path))
+                            continue
+                        m = e.stat(follow_symlinks=False).st_mtime
+                    except OSError:
+                        continue
+                    count += 1
+                    if newest is None or m > newest:
+                        newest = m
+                    if count >= _MTIME_FILE_LIMIT:
+                        break
+        except OSError:
+            pass
+    return newest
+
+
+def repo_facts(p: Path, kind: str, now: float | None = None) -> dict:
+    """Gather facts about one repo. Never raises; unknown values are None."""
+    now = now if now is not None else time.time()
+    p = Path(p)
+    facts = {"remote": None, "last_commit": None, "last_touched": None, "dirty": None,
+             "ahead": None, "behind": None, "has_upstream": False,
+             "size": 0, "run": "", "status": "forgotten"}
+    try:
+        mtime = _newest_mtime(p, skip_names(platform.system()))
+        mine = None
+        if kind == "git":
+            facts["remote"] = _git(p, "remote", "get-url", "origin") or None
+            facts["last_commit"] = _int(_git(p, "log", "-1", "--format=%ct"))
+            email = _git(p, "config", "user.email")
+            if email:
+                mine = _int(_git(p, "log", "-1", "--format=%ct", "--fixed-strings",
+                                 f"--author={email}"))
+            porcelain = _git(p, "status", "--porcelain")
+            if porcelain is not None:
+                facts["dirty"] = len([ln for ln in porcelain.splitlines() if ln.strip()])
+            counts = (_git(p, "rev-list", "--left-right", "--count", "HEAD...@{u}") or "").split()
+            if len(counts) == 2 and _int(counts[0]) is not None and _int(counts[1]) is not None:
+                facts["ahead"], facts["behind"] = int(counts[0]), int(counts[1])
+                facts["has_upstream"] = True
+        touched = [t for t in (mine, mtime) if t is not None]
+        facts["last_touched"] = max(touched) if touched else None
+        facts["size"] = _dir_size(p)
+        facts["run"] = detect_run(p)
+        facts["status"] = status_for(facts["last_touched"], now)
+    except Exception:
+        pass
+    return facts

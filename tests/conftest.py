@@ -1,0 +1,62 @@
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+_ENV = {
+    "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
+    "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com",
+    "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+}
+
+
+def _git(path, *args):
+    env = {**os.environ, **_ENV}
+    subprocess.run(["git", "-C", str(path), *args], check=True, env=env,
+                   capture_output=True, text=True)
+
+
+def make_git_repo(path, remote=None, commits=1):
+    """Create a real git repo at path with the given origin and commit count."""
+    path = Path(path)
+    path.mkdir(parents=True, exist_ok=True)
+    _git(path, "init", "-q")
+    _git(path, "config", "user.name", "Test")
+    _git(path, "config", "user.email", "test@example.com")
+    if remote:
+        _git(path, "remote", "add", "origin", remote)
+    for i in range(commits):
+        (path / f"f{i}.txt").write_text(str(i))
+        _git(path, "add", "-A")
+        _git(path, "commit", "-q", "-m", f"c{i}")
+    return path
+
+
+@pytest.fixture
+def tree(tmp_path):
+    home = tmp_path / "home"
+    make_git_repo(home / "proj/a", remote="git@github.com:o/a.git")
+    make_git_repo(home / "proj/a/vendor/b")
+    make_git_repo(home / "proj/node_modules/c")
+    make_git_repo(home / "proj/empty", commits=0)
+    # worktree-style checkout: .git is a file
+    (home / "proj/wt").mkdir(parents=True)
+    (home / "proj/wt/.git").write_text("gitdir: ../a/.git\n")
+    (home / "Downloads/tool-main").mkdir(parents=True)
+    (home / "Downloads/tool-main/README.md").write_text("hi")
+    (home / "Downloads/notes").mkdir()
+    (home / "Downloads/notes/todo.txt").write_text("x")
+    try:
+        (home / "proj/loop").symlink_to(home / "proj", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pass
+    locked = home / "proj/locked"
+    locked.mkdir()
+    (locked / "x").write_text("x")
+    chmod = os.name != "nt"
+    if chmod:
+        locked.chmod(0o000)
+    yield home
+    if chmod:
+        locked.chmod(0o755)
