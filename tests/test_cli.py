@@ -158,3 +158,18 @@ def test_ui_port_in_use_is_clean_error(cb_home, capsys):
         s.close()
     err = capsys.readouterr().err
     assert err.startswith("clonebook:") and len(err.strip().splitlines()) == 1
+
+
+def test_assistant_record_flow(cb_home, tmp_path, capsys):
+    repo = make_git_repo(tmp_path / "cool-repo", remote="https://github.com/o/cool-repo.git")
+    assert main(["--offline", "record", str(repo), "--via", "assistant",
+                 "--from", "https://www.instagram.com/reel/abc/", "--label", "@creator reel",
+                 "--why", "want to try it for my notes", "--summary", "Turns notes into flashcards."]) == 0
+    capsys.readouterr()
+    assert main(["list", "--json"]) == 0
+    row = json.loads(capsys.readouterr().out)[0]
+    assert row["added_via"] == "assistant"
+    assert row["source_url"] == "https://www.instagram.com/reel/abc/"
+    assert row["source_label"] == "@creator reel"
+    assert row["why"] == "want to try it for my notes"
+    assert row["summary_from"] == "assistant"

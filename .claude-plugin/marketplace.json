@@ -1,0 +1,17 @@
+{
+  "name": "clonebook",
+  "owner": {
+    "name": "clonebook contributors"
+  },
+  "plugins": [
+    {
+      "name": "clonebook",
+      "source": "./",
+      "description": "Records where each cloned GitHub repo came from (reel, post, link) and why, via the clonebook CLI.",
+      "category": "productivity"
+    }
+  ],
+  "metadata": {
+    "description": "Claude Code skill that records where each cloned GitHub repo came from and why."
+  }
+}

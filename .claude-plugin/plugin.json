@@ -1,0 +1,10 @@
+{
+  "name": "clonebook",
+  "version": "0.1.0",
+  "description": "Records where each cloned GitHub repo came from (reel, post, link) and why, via the clonebook CLI.",
+  "author": {
+    "name": "clonebook contributors"
+  },
+  "license": "MIT",
+  "keywords": ["github", "git", "clone", "bookmarks", "repositories", "notes"]
+}
