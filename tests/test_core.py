@@ -6,12 +6,95 @@ from clonebook.store import Store
 from conftest import make_git_repo
 
 
+_SAFE = {"kind": "git", "remote": "https://github.com/o/r.git", "dirty": 0, "ahead": 0,
+         "has_upstream": True, "unpushed_branches": [], "stashes": 0, "submodules": False,
+         "gh_missing": False}
+
+
+def _safe(**kw):
+    return safe_to_delete({**_SAFE, **kw})
+
+
 def test_safe_to_delete():
-    assert safe_to_delete({"kind": "git", "dirty": 0, "ahead": 0, "has_upstream": True}) == (True, "")
-    assert safe_to_delete({"kind": "git", "dirty": 2, "ahead": 0, "has_upstream": True}) == (False, "2 uncommitted files")
-    assert safe_to_delete({"kind": "git", "dirty": 0, "ahead": 3, "has_upstream": True}) == (False, "3 unpushed commits")
-    assert safe_to_delete({"kind": "git", "dirty": 0, "ahead": None, "has_upstream": False})[0] is False
-    assert safe_to_delete({"kind": "zip", "dirty": None, "ahead": None, "has_upstream": False})[1].startswith("ZIP")
+    assert _safe() == (True, "")
+    assert _safe(dirty=2) == (False, "2 uncommitted files")
+    assert _safe(ahead=3) == (False, "3 unpushed commits")
+    assert _safe(ahead=None, has_upstream=False)[0] is False
+    assert _safe(kind="zip", dirty=None, ahead=None, has_upstream=False)[1].startswith("ZIP")
+
+
+def test_unsafe_when_status_unknown():
+    assert _safe(dirty=None) == (False, "couldn't check git status")
+
+
+def test_unsafe_when_any_branch_unpushed():
+    ok, why = _safe(unpushed_branches=[{"branch": "feature", "why": "no upstream"}])
+    assert ok is False and "feature" in why and "no upstream" in why
+    ok, why = _safe(unpushed_branches=[{"branch": "a", "why": "2 unpushed commits"},
+                                       {"branch": "b", "why": "no upstream"}])
+    assert ok is False and "'a'" in why and "+1 more" in why
+    assert _safe(unpushed_branches=None) == (False, "couldn't check local branches")
+
+
+def test_unsafe_when_stash_or_submodules_or_no_remote():
+    assert _safe(stashes=2) == (False, "2 stashed changes")
+    assert _safe(stashes=None) == (False, "couldn't check stashes")
+    assert _safe(submodules=True)[0] is False
+    ok, why = _safe(remote=None)
+    assert ok is False and "no remote" in why
+
+
+def test_unsafe_when_github_copy_missing():
+    ok, why = _safe(gh_missing=True)
+    assert ok is False and why.startswith("GitHub copy not found")
+
+
+def _clone_with_upstream(tmp_path):
+    import os
+    import subprocess
+    from conftest import _ENV
+    src = make_git_repo(tmp_path / "src")
+    bare = tmp_path / "src.git"
+    env = {**os.environ, **_ENV}
+    subprocess.run(["git", "clone", "-q", "--bare", str(src), str(bare)], check=True, env=env)
+    dst = tmp_path / "w" / "dst"
+    subprocess.run(["git", "clone", "-q", str(bare), str(dst)], check=True, env=env)
+    run = lambda *a: subprocess.run(["git", "-C", str(dst), *a], check=True, env=env,
+                                    capture_output=True)
+    return dst, run
+
+
+def test_facts_find_unpushed_branch_and_stash(cb_home, tmp_path):
+    from clonebook.scan import repo_facts
+    dst, run = _clone_with_upstream(tmp_path)
+    f = repo_facts(dst, "git")
+    assert f["unpushed_branches"] == [] and f["stashes"] == 0 and f["dirty"] == 0
+    assert safe_to_delete({**f, "kind": "git"}) == (True, "")
+    run("branch", "side")
+    f = repo_facts(dst, "git")
+    assert f["unpushed_branches"] == [{"branch": "side", "why": "no upstream"}]
+    run("branch", "-D", "side")
+    (dst / "f0.txt").write_text("changed")
+    run("stash", "-q")
+    f = repo_facts(dst, "git")
+    assert f["dirty"] == 0 and f["stashes"] == 1
+    assert safe_to_delete({**f, "kind": "git"}) == (False, "1 stashed change")
+
+
+def test_scan_marks_github_404_unsafe(cb_home, tmp_path, monkeypatch):
+    import io
+    import urllib.error
+    from clonebook import describe as d
+    make_git_repo(tmp_path / "w/r", remote="https://github.com/o/deleted.git")
+
+    def fetch(url):
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO(b""))
+    monkeypatch.setattr(d, "urllib_fetch", fetch)
+    rows = scan_all(Store(cb_home / "store.json"), [tmp_path / "w"], offline=False)
+    assert rows[0]["safe_to_delete"] is False
+    assert rows[0]["unsafe_reason"].startswith("GitHub copy not found")
+    cache = json.loads((cb_home / "gh-cache.json").read_text())
+    assert cache["github.com/o/deleted"]["missing"] is True
 
 
 def test_strip_credentials():

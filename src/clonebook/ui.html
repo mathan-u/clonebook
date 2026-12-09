@@ -134,7 +134,7 @@ function rowHtml(r) {
        <div class="p">${link}</div><div class="st"></div>`
     : `${esc(r.why) || '<span class="p">no reason noted</span>'}<div class="p">${link}</div>`;
   const safe = r.gone ? `<span class="p">folder gone</span>`
-    : r.safe_to_delete ? `✅ Yes` : `⚠️ ${esc(r.unsafe_reason || "No")}`;
+    : r.safe_to_delete ? `<span title="Every commit, branch and stash is on GitHub. Git-ignored files (like .env or local data) are not checked.">✅ Yes*</span>` : `⚠️ ${esc(r.unsafe_reason || "No")}`;
   const btn = (a, label, cls = "", title = "") => `<button class="btn ${cls}" data-act="${a}" title="${esc(title)}">${label}</button>`;
   const acts = !TOKEN ? "" : r.gone ? (isGithub(r) ? btn("github", "GitHub") : "")
     : [r.run ? btn("run", "▶ Run: " + esc(r.run), "primary", "Runs in a new terminal: " + r.run) : "",

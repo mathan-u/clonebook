@@ -136,6 +136,35 @@ def _git(p: Path, *args: str) -> str | None:
     return gitsafe.output(p, *args)
 
 
+_AHEAD = re.compile(r"\bahead (\d+)")
+
+
+def _unpushed_branches(p: Path) -> list[dict] | None:
+    """Local branches whose commits may exist only here; None if git couldn't tell."""
+    r = gitsafe.run(p, "for-each-ref",
+                    "--format=%(refname:short)%09%(upstream)%09%(upstream:track)", "refs/heads")
+    if r is None or r.returncode != 0:
+        return None
+    result = []
+    for line in r.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) != 3 or not parts[0]:
+            continue
+        name, upstream, track = parts
+        if not upstream:
+            why = "no upstream"
+        elif "gone" in track:
+            why = "upstream branch is gone"
+        else:
+            m = _AHEAD.search(track)
+            if not m:
+                continue
+            n = int(m.group(1))
+            why = f"{n} unpushed commit" + ("s" if n != 1 else "")
+        result.append({"branch": name, "why": why})
+    return result
+
+
 def _int(s: str | None) -> int | None:
     try:
         return int(s) if s else None
@@ -194,6 +223,7 @@ def repo_facts(p: Path, kind: str, now: float | None = None) -> dict:
     p = Path(p)
     facts = {"remote": None, "last_commit": None, "last_touched": None, "dirty": None,
              "ahead": None, "behind": None, "has_upstream": False,
+             "unpushed_branches": None, "stashes": None, "submodules": False,
              "size": 0, "run": "", "status": "forgotten"}
     try:
         mtime = _newest_mtime(p, skip_names(platform.system()))
@@ -215,6 +245,10 @@ def repo_facts(p: Path, kind: str, now: float | None = None) -> dict:
             if len(counts) == 2 and _int(counts[0]) is not None and _int(counts[1]) is not None:
                 facts["ahead"], facts["behind"] = int(counts[0]), int(counts[1])
                 facts["has_upstream"] = True
+            facts["unpushed_branches"] = _unpushed_branches(p)
+            stash = _git(p, "stash", "list")
+            if stash is not None:
+                facts["stashes"] = len([ln for ln in stash.splitlines() if ln.strip()])
         touched = [t for t in (mine, mtime) if t is not None]
         facts["last_touched"] = max(touched) if touched else None
         facts["size"] = _dir_size(p)

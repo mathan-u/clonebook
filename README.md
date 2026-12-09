@@ -76,7 +76,9 @@ then falls back to the first paragraph of the repo's README.
   `init.templateDir` to a small clonebook template containing a `post-checkout` hook. If you
   already had a template directory, it is copied at install time and your old hook still runs.
   `clonebook hook uninstall` puts your previous setting back (or removes the setting if there was none).
-- It **never deletes or modifies your repos.** "Safe to delete" is only a hint; you delete things yourself.
+- It **never deletes or modifies your repos.** It only reads them, with git's optional writes
+  (index refresh) and any programs a repo's own git config asks for (fsmonitor, filters, hooks)
+  switched off. "Safe to delete" is only a hint; you delete things yourself.
 
 **The dashboard** listens on `127.0.0.1` only (not reachable from other computers), and every
 change needs a random token that exists only in the page it served you.
@@ -98,9 +100,13 @@ plugin teaches Claude to run `clonebook record` after it clones a repo for you. 
 Run `clonebook roots list` to see which folders are scanned.
 
 **How is "safe to delete" decided?** A repo is marked safe only if it is a real git clone with
-no uncommitted changes, nothing unpushed, and an upstream branch to get it back from. ZIP
-downloads, repos with local changes, and repos with no upstream are never marked safe, and the
-dashboard shows the reason.
+a remote, git could check it, and all of these hold: no uncommitted changes, no unpushed commits
+on *any* local branch, every local branch has an upstream, no stashed changes, and no submodules.
+When you are online, clonebook also checks the repo still exists on GitHub (a deleted, renamed or
+private repo is never marked safe); offline, that check is skipped. ZIP downloads are never marked
+safe, and the dashboard shows the reason for everything else. **Git-ignored files are not
+checked**: a `.env`, local database or downloaded model inside the folder is not on GitHub, so
+look before you delete.
 
 **Does it work on Windows?** Yes. Git for Windows runs the hook through its bundled bash, so
 install Git for Windows. Data lives in `%APPDATA%\clonebook`.

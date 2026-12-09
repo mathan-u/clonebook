@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Callable, Optional, Tuple
@@ -84,9 +85,10 @@ def github_description(
     norm_remote: Optional[str],
     cache: dict,
     offline: bool = False,
-    fetch: Callable[[str], dict] = urllib_fetch,
+    fetch: Optional[Callable[[str], dict]] = None,
     now: Optional[float] = None,
 ) -> Optional[str]:
+    """GitHub's one-line description, cached. A 404 is cached as {"missing": True}."""
     if offline or not norm_remote or not norm_remote.startswith("github.com/"):
         return None
     now = time.time() if now is None else now
@@ -99,10 +101,17 @@ def github_description(
     backoff = cache.get("_backoff_until", 0)
     if isinstance(backoff, (int, float)) and now < backoff:
         return stale
+    fetch = fetch or urllib_fetch
     try:
         parts = norm_remote.split("/")
         data = fetch("https://api.github.com/repos/%s/%s" % (parts[1], parts[2]))
         desc = (data.get("description") or "").strip()
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:  # deleted, renamed away, or private: never "safe to delete"
+            cache[norm_remote] = {"t": now, "v": None, "missing": True}
+            return None
+        cache["_backoff_until"] = now + BACKOFF_SECONDS
+        return stale
     except Exception:
         # transient failure: keep any old value, pause lookups for an hour
         cache["_backoff_until"] = now + BACKOFF_SECONDS
@@ -120,7 +129,7 @@ def describe(
     norm_remote: Optional[str],
     cache: dict,
     offline: bool,
-    fetch: Callable[[str], dict] = urllib_fetch,
+    fetch: Optional[Callable[[str], dict]] = None,
 ) -> Tuple[str, str]:
     gh = github_description(norm_remote, cache, offline, fetch)
     if gh:

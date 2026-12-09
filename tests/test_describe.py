@@ -157,3 +157,24 @@ def test_offline_does_not_fetch_or_touch_cache():
 
 def test_describe_empty(tmp_path):
     assert describe(tmp_path, None, {}, offline=True) == ("", "")
+
+
+def test_404_is_recorded_as_missing_and_other_errors_are_not():
+    import io
+    import urllib.error
+
+    def nf(url):
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO(b""))
+    cache = {}
+    assert github_description("github.com/o/r", cache, fetch=nf, now=100.0) is None
+    assert cache["github.com/o/r"]["missing"] is True and cache["github.com/o/r"]["t"] == 100.0
+    assert "_backoff_until" not in cache
+
+    def rate(url):
+        raise urllib.error.HTTPError(url, 403, "rate limited", {}, io.BytesIO(b""))
+    cache = {}
+    github_description("github.com/o/r", cache, fetch=rate, now=100.0)
+    assert "github.com/o/r" not in cache  # offline/unknown is never "missing"
+    found = {"github.com/o/r": {"t": 0, "v": None, "missing": True}}
+    github_description("github.com/o/r", found, fetch=lambda u: {"description": "back"}, now=10**9)
+    assert "missing" not in found["github.com/o/r"]

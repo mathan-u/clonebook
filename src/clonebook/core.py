@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Sequence
 
 from clonebook import gitsafe
-from clonebook.describe import describe
+from clonebook.describe import describe, github_description
 from clonebook.paths import data_dir, default_roots
 from clonebook.scan import find_repos, repo_facts
 from clonebook.store import Store, atomic_write_text, repo_id, normalize_remote
@@ -59,18 +59,51 @@ def get_roots() -> list[Path]:
     return [Path(r) for r in roots]
 
 
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
 def safe_to_delete(facts: dict) -> tuple[bool, str]:
+    """(safe, reason). Safe only when every local commit and change also exists upstream.
+
+    Git-ignored files (.env, local data, build output) are never checked.
+    """
     if facts.get("kind") != "git":
         return False, "ZIP download — no tracked copy on GitHub"
+    if not facts.get("remote"):
+        return False, "no remote — this may be the only copy"
+    if facts.get("gh_missing"):
+        return False, "GitHub copy not found (deleted, renamed or private)"
     dirty = facts.get("dirty")
+    if dirty is None:
+        return False, "couldn't check git status"
     if dirty:
         return False, f"{dirty} uncommitted files"
     ahead = facts.get("ahead")
     if ahead:
         return False, f"{ahead} unpushed commits"
+    branches = facts.get("unpushed_branches")
+    if branches is None:
+        return False, "couldn't check local branches"
+    if branches:
+        first = branches[0]
+        more = f" (+{len(branches) - 1} more)" if len(branches) > 1 else ""
+        return False, f"branch '{first.get('branch')}': {first.get('why')}{more}"
+    stashes = facts.get("stashes")
+    if stashes is None:
+        return False, "couldn't check stashes"
+    if stashes:
+        return False, _plural(stashes, "stashed change")
+    if facts.get("submodules"):
+        return False, "has submodules — check them yourself"
     if not facts.get("has_upstream"):
         return False, "no upstream — local work may exist"
     return True, ""
+
+
+def _gh_missing(remote: str | None, cache: dict) -> bool:
+    entry = cache.get(normalize_remote(remote) or "")
+    return isinstance(entry, dict) and entry.get("missing") is True
 
 
 def _load_cache(path: Path) -> dict:
@@ -99,11 +132,15 @@ def pick_id(store: Store, remote: str | None, path: Path) -> str:
     return rid
 
 
-def entry_row(rid: str, entry: dict) -> dict:
+def entry_row(rid: str, entry: dict, cache: dict | None = None) -> dict:
     """Row for a store entry that was not seen by the current scan."""
     path = Path(entry.get("path", ""))
     if entry.get("path") and path.exists():
-        return _row(rid, entry, repo_facts(path, entry.get("kind") or "git"), False)
+        if cache is None:
+            cache = _load_cache(data_dir() / "gh-cache.json")
+        facts = repo_facts(path, entry.get("kind") or "git")
+        facts["gh_missing"] = _gh_missing(facts.get("remote") or entry.get("remote"), cache)
+        return _row(rid, entry, facts, False)
     facts = {"remote": entry.get("remote"), "last_commit": None,
              "last_touched": None, "dirty": None, "ahead": None,
              "behind": None, "has_upstream": False, "size": None,
@@ -126,8 +163,11 @@ def scan_all(store: Store, roots: list[Path], offline: bool) -> list[dict]:
         fields: dict = {"path": str(p), "remote": facts["remote"], "kind": kind}
         if existing is None:
             fields["added_via"] = "scan"
+        norm = normalize_remote(facts["remote"])
+        github_description(norm, cache, offline)  # refreshes the "missing on GitHub" check
+        facts["gh_missing"] = _gh_missing(facts["remote"], cache)
         if not (existing or {}).get("summary"):
-            summary, src = describe(p, normalize_remote(facts["remote"]), cache, offline)
+            summary, src = describe(p, norm, cache, offline)
             if summary:
                 fields.update(summary=summary, summary_from=src)
         entry = store.upsert(rid, **fields)
@@ -136,7 +176,7 @@ def scan_all(store: Store, roots: list[Path], offline: bool) -> list[dict]:
     for rid, entry in store.repos.items():
         if rid in seen:
             continue
-        rows.append(entry_row(rid, entry))
+        rows.append(entry_row(rid, entry, cache))
     rows.sort(key=lambda r: r["name"].lower())
     _write_json(cache_file, cache)
     _write_json(data_dir() / "last_scan.json", rows)
