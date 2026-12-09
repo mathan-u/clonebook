@@ -59,3 +59,36 @@ def test_record_zip_and_summary(cb_home, tmp_path):
     e = record(store, d, via="cli", tags=["b", "c"], summary="mine", offline=True)
     assert e["added_via"] == "assistant" and e["tags"] == ["a", "b", "c"]
     assert e["summary"] == "mine" and e["summary_from"] == "user" and e["why"] == "w"
+
+
+def test_atomic_write_keeps_old_config_on_failure(cb_home, monkeypatch):
+    import os
+    import pytest
+    from clonebook.core import load_config, save_config
+    save_config({"roots": ["a"]})
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", boom)
+        with pytest.raises(OSError):
+            save_config({"roots": ["b"]})
+    assert load_config() == {"roots": ["a"]}
+    assert [p.name for p in cb_home.iterdir() if p.name.endswith(".tmp")] == []
+
+
+def test_same_remote_two_folders_and_move(cb_home, tmp_path):
+    r = "https://github.com/o/dup.git"
+    make_git_repo(tmp_path / "w/one", remote=r)
+    make_git_repo(tmp_path / "w/two", remote=r)
+    store = Store(cb_home / "store.json")
+    rows = scan_all(store, [tmp_path / "w"], offline=True)
+    assert [x["name"] for x in rows] == ["one", "two"]
+    assert len({x["id"] for x in rows}) == 2
+    assert all(x["remote"] == r for x in rows)
+    store.upsert("github.com/o/dup", why="keep me")
+    (tmp_path / "w/one").rename(tmp_path / "w/moved")
+    rows = scan_all(store, [tmp_path / "w"], offline=True)
+    moved = next(x for x in rows if x["name"] == "moved")
+    assert moved["why"] == "keep me" and moved["id"] == "github.com/o/dup"
+    assert not any(x["gone"] for x in rows)

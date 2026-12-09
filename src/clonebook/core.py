@@ -10,7 +10,7 @@ from typing import Sequence
 from clonebook.describe import describe
 from clonebook.paths import data_dir, default_roots
 from clonebook.scan import find_repos, repo_facts
-from clonebook.store import Store, repo_id, normalize_remote
+from clonebook.store import Store, atomic_write_text, repo_id, normalize_remote
 
 _URL_USERINFO = re.compile(r"^([a-z][a-z0-9+.-]*://)[^/@]*@", re.I)
 
@@ -40,8 +40,7 @@ def _read_json(path: Path, default):
 
 
 def _write_json(path: Path, data) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    atomic_write_text(path, json.dumps(data, indent=2, ensure_ascii=False))
 
 
 def load_config() -> dict:
@@ -87,6 +86,29 @@ def _row(rid: str, entry: dict, facts: dict, gone: bool) -> dict:
     return row
 
 
+def pick_id(store: Store, remote: str | None, path: Path) -> str:
+    """Remote-based id, unless another existing folder already owns that id."""
+    rid = repo_id(remote, path)
+    owner = (store.repos.get(rid) or {}).get("path")
+    if owner and Path(owner).exists() and Path(owner).resolve() != Path(path).resolve():
+        return repo_id(None, path)
+    return rid
+
+
+def entry_row(rid: str, entry: dict) -> dict:
+    """Row for a store entry that was not seen by the current scan."""
+    path = Path(entry.get("path", ""))
+    if entry.get("path") and path.exists():
+        return _row(rid, entry, repo_facts(path, entry.get("kind") or "git"), False)
+    facts = {"remote": entry.get("remote"), "last_commit": None,
+             "last_touched": None, "dirty": None, "ahead": None,
+             "behind": None, "has_upstream": False, "size": None,
+             "run": "", "status": "forgotten"}
+    row = _row(rid, entry, facts, True)
+    row["safe_to_delete"], row["unsafe_reason"] = False, "folder no longer exists"
+    return row
+
+
 def scan_all(store: Store, roots: list[Path], offline: bool) -> list[dict]:
     cache_file = data_dir() / "gh-cache.json"
     cache = _load_cache(cache_file)
@@ -95,9 +117,7 @@ def scan_all(store: Store, roots: list[Path], offline: bool) -> list[dict]:
     for p, kind in find_repos(roots, home=Path.home()):
         facts = repo_facts(p, kind)
         facts["remote"] = strip_credentials(facts.get("remote"))
-        rid = repo_id(facts["remote"], p)
-        if rid in seen:  # another checkout of the same remote: keep the first path
-            continue
+        rid = pick_id(store, facts["remote"], p)
         existing = store.repos.get(rid)
         fields: dict = {"path": str(p), "remote": facts["remote"], "kind": kind}
         if existing is None:
@@ -112,18 +132,7 @@ def scan_all(store: Store, roots: list[Path], offline: bool) -> list[dict]:
     for rid, entry in store.repos.items():
         if rid in seen:
             continue
-        path = Path(entry.get("path", ""))
-        if entry.get("path") and path.exists():
-            kind = entry.get("kind") or "git"
-            rows.append(_row(rid, entry, repo_facts(path, kind), False))
-        else:
-            facts = {"remote": entry.get("remote"), "last_commit": None,
-                     "last_touched": None, "dirty": None, "ahead": None,
-                     "behind": None, "has_upstream": False, "size": None,
-                     "run": "", "status": "forgotten"}
-            row = _row(rid, entry, facts, True)
-            row["safe_to_delete"], row["unsafe_reason"] = False, "folder no longer exists"
-            rows.append(row)
+        rows.append(entry_row(rid, entry))
     rows.sort(key=lambda r: r["name"].lower())
     _write_json(cache_file, cache)
     _write_json(data_dir() / "last_scan.json", rows)
@@ -144,8 +153,8 @@ def record(store: Store, path: Path, via: str, source_url: str = "", why: str = 
                 remote = strip_credentials(r.stdout.strip()) or None
         except Exception:
             pass
-    rid = repo_id(remote, path)
     store.load()
+    rid = pick_id(store, remote, path)
     existing = store.repos.get(rid)
     fields: dict = {"path": str(path), "remote": remote, "kind": kind}
     if existing is None:

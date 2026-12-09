@@ -97,6 +97,9 @@ def _cmd_list(args) -> int:
     else:  # overlay edits (notes, records) made since the last scan
         repos = core.open_store().repos
         rows = [{**r, **repos.get(r.get("id"), {})} for r in rows]
+        have = {r.get("id") for r in rows}
+        rows += [core.entry_row(rid, e) for rid, e in repos.items() if rid not in have]
+        rows.sort(key=lambda r: r["name"].lower())
     if args.needs_why:
         rows = [r for r in rows if not r.get("why") and not r.get("gone")]
     if args.idle:
@@ -151,10 +154,20 @@ def _cmd_clone(args) -> int:
         return rc
     why = args.why
     if not why and sys.stdin.isatty():
-        why = input("Why are you grabbing this? (Enter to skip): ").strip()
-    core.record(core.open_store(), Path(dest), "cli", args.source_url, why,
-                source_label=args.label, offline=args.offline)
+        try:
+            why = input("Why are you grabbing this? (Enter to skip): ").strip()
+        except EOFError:
+            why = ""
+    try:
+        core.record(core.open_store(), Path(dest), "cli", args.source_url, why,
+                    source_label=args.label, offline=args.offline)
+    except Exception as exc:
+        print(f"clonebook: the clone succeeded but recording failed: {exc}", file=sys.stderr)
     return 0
+
+
+def _resolve(p: str) -> str:
+    return str(Path(p).resolve())
 
 
 def _cmd_roots(args) -> int:
@@ -168,12 +181,12 @@ def _cmd_roots(args) -> int:
         roots = cfg.get("roots")
         if roots is None:
             roots = [str(Path.home())]
-        if target not in roots:
+        if target not in [_resolve(r) for r in roots]:
             roots.append(target)
         cfg["roots"] = roots
     else:
         cfg["roots"] = [r for r in (cfg.get("roots") or [str(Path.home())])
-                        if str(Path(r).resolve()) != target]
+                        if _resolve(r) != target]
     core.save_config(cfg)
     return 0
 
@@ -191,4 +204,22 @@ def main(argv: list[str] | None = None) -> int:
     if not args.cmd:
         parser.print_help()
         return 0
-    return _COMMANDS[args.cmd](args)
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            "…".encode(stream.encoding or "ascii")
+        except (UnicodeEncodeError, LookupError):
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(errors="replace")
+    try:
+        return _COMMANDS[args.cmd](args)
+    except KeyboardInterrupt:
+        return 130
+    except FileNotFoundError as exc:
+        if exc.filename == "git":
+            print("clonebook: git is not installed or not on PATH", file=sys.stderr)
+        else:
+            print(f"clonebook: {exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"clonebook: {exc}", file=sys.stderr)
+        return 1

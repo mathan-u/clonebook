@@ -59,6 +59,23 @@ def _resolved(p: str) -> str:
         return p
 
 
+def atomic_write_text(file: Path, text: str) -> None:
+    """Write text to file via a temp file in the same dir, fsync, os.replace."""
+    file = Path(file)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=file.parent, prefix=file.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, file)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
 class Store:
     def __init__(self, file: Path) -> None:
         self.file = Path(file)
@@ -87,21 +104,9 @@ class Store:
             return {}
 
     def save(self) -> None:
-        self.file.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps({"version": _VERSION, "repos": self.repos},
                              indent=2, sort_keys=True, ensure_ascii=False)
-        fd, tmp = tempfile.mkstemp(dir=self.file.parent, prefix=self.file.name + ".",
-                                   suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(payload)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, self.file)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
-            raise
+        atomic_write_text(self.file, payload)
 
     @contextlib.contextmanager
     def _lock(self):

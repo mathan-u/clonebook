@@ -80,3 +80,69 @@ def test_clone_local_bare_repo(cb_home, tmp_path, monkeypatch):
     assert entry["path"] == str(dest.resolve()) and entry["added_via"] == "cli"
     assert entry["why"] == "testing" and entry["source_url"] == "http://s"
     assert main(["clone", str(tmp_path / "missing.git")]) != 0
+
+
+def _bare(tmp_path):
+    import os
+    src = make_git_repo(tmp_path / "src")
+    bare = tmp_path / "origin.git"
+    subprocess.run(["git", "clone", "-q", "--bare", str(src), str(bare)], check=True,
+                   env={**os.environ, **_ENV})
+    return bare
+
+
+def test_list_includes_cloned_since_last_scan(cb_home, tmp_path, monkeypatch, capsys):
+    bare = _bare(tmp_path)
+    (tmp_path / "work").mkdir()
+    monkeypatch.chdir(tmp_path / "work")
+    main(["--offline", "roots", "add", str(tmp_path / "work")])
+    main(["--offline", "scan"])
+    assert main(["--offline", "clone", str(bare)]) == 0
+    capsys.readouterr()
+    main(["list", "--json"])
+    assert "origin" in {r["name"] for r in json.loads(capsys.readouterr().out)}
+
+
+def test_git_missing_is_clean_error(cb_home, monkeypatch, capsys):
+    def nogit(*a, **k):
+        raise FileNotFoundError(2, "No such file", "git")
+    monkeypatch.setattr(subprocess, "run", nogit)
+    assert main(["clone", "https://x/y.git"]) == 1
+    err = capsys.readouterr().err
+    assert "git is not installed" in err and "Traceback" not in err
+
+
+def test_eof_at_prompt_skips_why(cb_home, tmp_path, monkeypatch):
+    bare = _bare(tmp_path)
+    (tmp_path / "work").mkdir()
+    monkeypatch.chdir(tmp_path / "work")
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda *_: (_ for _ in ()).throw(EOFError()))
+    assert main(["--offline", "clone", str(bare)]) == 0
+    (entry,) = json.loads((cb_home / "store.json").read_text())["repos"].values()
+    assert entry["why"] == ""
+
+
+def test_record_failure_after_clone_warns(cb_home, tmp_path, monkeypatch, capsys):
+    bare = _bare(tmp_path)
+    (tmp_path / "work").mkdir()
+    monkeypatch.chdir(tmp_path / "work")
+    monkeypatch.setattr("clonebook.core.record",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("nope")))
+    assert main(["clone", str(bare)]) == 0
+    assert "recording failed" in capsys.readouterr().err
+
+
+def test_keyboard_interrupt_exit_130(cb_home, monkeypatch):
+    monkeypatch.setattr("clonebook.core.scan_all",
+                        lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt()))
+    assert main(["scan"]) == 130
+
+
+def test_roots_add_dedupes_resolved(cb_home, tmp_path, capsys):
+    d = tmp_path / "x"
+    d.mkdir()
+    main(["roots", "add", str(d / "..") + "/x"])
+    main(["roots", "add", str(d)])
+    main(["roots", "list"])
+    assert capsys.readouterr().out.split().count(str(d.resolve())) == 1
