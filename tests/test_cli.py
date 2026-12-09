@@ -275,3 +275,16 @@ def test_clone_passes_double_dash(cb_home, tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda cmd, *a, **k: seen.append(cmd) or R())
     main(["clone", "--", "-uhttps://x/y.git"])
     assert seen[0][:3] == ["git", "clone", "--"]
+
+
+def test_version_matches_pyproject():
+    import re
+    from clonebook import __version__
+    text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
+    assert m and m.group(1) == __version__
+
+
+def test_release_workflow_gates_on_tests_and_version():
+    wf = (Path(__file__).resolve().parents[1] / ".github/workflows/release.yml").read_text()
+    assert "needs: test" in wf and "GITHUB_REF_NAME" in wf and "__version__" in wf

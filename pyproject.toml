@@ -7,6 +7,8 @@ name = "clonebook"
 version = "0.1.0"
 description = "Track GitHub repositories you have downloaded."
 license = { text = "MIT" }
+authors = [{ name = "clonebook contributors" }]
+keywords = ["git", "github", "clone", "repositories", "cli", "dashboard", "disk-cleanup"]
 readme = "README.md"
 requires-python = ">=3.9"
 classifiers = [
