@@ -77,3 +77,18 @@ def test_set_fields_clears_values(tmp_path):
     import pytest
     with pytest.raises(TypeError):
         s.set_fields("x", bogus=1)
+
+
+def test_remove(tmp_path):
+    s = Store(tmp_path/"s.json"); s.load()
+    s.upsert("x", path="/p", why="w"); s.upsert("y", path="/q")
+    assert s.remove("x")["why"] == "w"
+    assert s.remove("x") is None
+    r = Store(tmp_path/"s.json"); r.load(); assert set(r.repos) == {"y"}
+
+
+def test_matches_lists_ambiguous_candidates(tmp_path):
+    s = Store(tmp_path/"s.json"); s.load()
+    s.upsert("a", path=str(tmp_path/"one"/"dup")); s.upsert("b", path=str(tmp_path/"two"/"Dup"))
+    assert {rid for rid, _ in s.matches("dup")} == {"a", "b"}
+    assert s.find("dup") is None

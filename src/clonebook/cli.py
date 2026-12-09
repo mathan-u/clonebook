@@ -41,6 +41,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--from", dest="source_url", default="")
     p.add_argument("--label", default="")
     p.add_argument("--tag", action="append", default=[])
+    p.add_argument("--unskip", action="store_true",
+                   help="ask for a reason again (undo the dashboard's Skip)")
+
+    p = sub.add_parser("forget", help="remove a repo from clonebook (never touches files)")
+    p.add_argument("query", metavar="name-or-id")
 
     p = sub.add_parser("clone", help="git clone and remember it")
     p.add_argument("url")
@@ -108,9 +113,10 @@ def _cmd_list(args) -> int:
     if rows is None:
         rows = core.scan_all(core.open_store(), core.get_roots(), args.offline)
     if args.needs_why:
-        rows = [r for r in rows if not r.get("why") and not r.get("gone")]
+        rows = [r for r in rows
+                if not r.get("why") and not r.get("gone") and not r.get("dismissed")]
     if args.idle:
-        rows = [r for r in rows if r.get("status") in ("idle", "forgotten")]
+        rows = [r for r in rows if r.get("status") in ("idle", "forgotten") and not r.get("gone")]
     if args.zip:
         rows = [r for r in rows if r.get("kind") == "zip"]
     if args.json:
@@ -148,7 +154,27 @@ def _cmd_note(args) -> int:
         tags += [t for t in args.tag if t not in tags]
         fields["tags"] = tags
     store.upsert(rid, **fields)
+    if args.unskip:
+        store.set_fields(rid, dismissed=False)
     print(f"Noted {entry.get('path', rid)}")
+    return 0
+
+
+def _cmd_forget(args) -> int:
+    store = core.open_store()
+    hits = store.matches(args.query)
+    if not hits:
+        print(f"clonebook: no repo matches '{args.query}'", file=sys.stderr)
+        return 1
+    if len(hits) > 1:
+        print(f"clonebook: '{args.query}' matches several repos; forget one by id or path:",
+              file=sys.stderr)
+        for rid, e in hits:
+            print(f"  {rid}  {e.get('path', '')}", file=sys.stderr)
+        return 1
+    rid, entry = hits[0]
+    store.remove(rid)
+    print(f"Forgot {rid} ({entry.get('path') or 'no path'}). No files were touched.")
     return 0
 
 
@@ -259,7 +285,7 @@ def _cmd_html(args) -> int:
 
 
 _COMMANDS = {"ui": _cmd_ui, "html": _cmd_html, "hook": _cmd_hook, "scan": _cmd_scan, "list": _cmd_list, "record": _cmd_record,
-             "note": _cmd_note, "clone": _cmd_clone, "roots": _cmd_roots}
+             "note": _cmd_note, "forget": _cmd_forget, "clone": _cmd_clone, "roots": _cmd_roots}
 
 
 def _warn_corrupt_store() -> None:

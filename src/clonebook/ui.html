@@ -136,11 +136,13 @@ function rowHtml(r) {
   const safe = r.gone ? `<span class="p">folder gone</span>`
     : r.safe_to_delete ? `<span title="Every commit, branch and stash is on GitHub. Git-ignored files (like .env or local data) are not checked.">✅ Yes*</span>` : `⚠️ ${esc(r.unsafe_reason || "No")}`;
   const btn = (a, label, cls = "", title = "") => `<button class="btn ${cls}" data-act="${a}" title="${esc(title)}">${label}</button>`;
-  const acts = !TOKEN ? "" : r.gone ? (isGithub(r) ? btn("github", "GitHub") : "")
+  const acts = !TOKEN ? "" : r.gone ? [isGithub(r) ? btn("github", "GitHub") : "",
+       btn("forget", "Forget", "", "Remove this entry from clonebook (no files are touched)")].join("")
     : [r.run ? btn("run", "▶ Run: " + esc(r.run), "primary", "Runs in a new terminal: " + r.run) : "",
        btn("editor", "Code"), btn("terminal", "Terminal"), btn("folder", "Folder"),
        isGithub(r) ? btn("github", "GitHub") : "",
-       !r.why && !r.dismissed ? btn("dismiss", "Skip", "", "Stop asking for a reason") : ""].join("");
+       !r.why && !r.dismissed ? btn("dismiss", "Skip", "", "Stop asking for a reason") : "",
+       r.dismissed && filter === "all" ? btn("undismiss", "Unskip", "", "Ask for a reason again") : ""].join("");
   return `<tr data-id="${esc(r.id)}" class="${r.dismissed || r.gone ? "dim" : ""}">
     <td><b>${esc(r.name)}</b>${r.kind === "zip" ? ' <span class="chip">ZIP</span>' : ""}
       <div class="desc">${esc(r.summary)}</div><div class="p">${esc(r.path)}</div></td>
@@ -197,6 +199,11 @@ async function act(btn) {
   const tr = btn.closest("tr"), r = D.find(x => x.id === tr.dataset.id), a = btn.dataset.act;
   try {
     if (a === "dismiss") { await api("/api/dismiss", {id: r.id, dismissed: true}); r.dismissed = true; render(); return; }
+    if (a === "undismiss") { await api("/api/dismiss", {id: r.id, dismissed: false}); r.dismissed = false; render(); return; }
+    if (a === "forget") {
+      if (!confirm(`Forget ${r.name}? This only removes clonebook's note about it.`)) return;
+      await api("/api/forget", {id: r.id}); D.splice(D.indexOf(r), 1); render(); return;
+    }
     const out = await api("/api/launch", {id: r.id, action: a});
     status(tr, out.message || "Done");
   } catch (e) { status(tr, e.message, true); }

@@ -173,3 +173,64 @@ def test_assistant_record_flow(cb_home, tmp_path, capsys):
     assert row["source_label"] == "@creator reel"
     assert row["why"] == "want to try it for my notes"
     assert row["summary_from"] == "assistant"
+
+
+def test_forget_removes_entry_only(cb_home, tmp_path, capsys):
+    import shutil
+    repo = make_git_repo(tmp_path / "w" / "old-thing")
+    main(["--offline", "roots", "add", str(tmp_path / "w")])
+    main(["--offline", "scan"])
+    shutil.rmtree(repo)
+    keep = make_git_repo(tmp_path / "keep" / "kept")
+    main(["--offline", "record", str(keep)])
+    capsys.readouterr()
+    assert main(["forget", "old-thing"]) == 0
+    assert "old-thing" in capsys.readouterr().out
+    main(["list", "--json"])
+    names = {r["name"] for r in json.loads(capsys.readouterr().out)}
+    assert names == {"kept"}
+    assert main(["forget", "kept"]) == 0
+    assert keep.exists() and (keep / ".git").exists()  # files never touched
+
+
+def test_forget_ambiguous_lists_candidates(cb_home, tmp_path, capsys):
+    a = make_git_repo(tmp_path / "one" / "dup")
+    b = make_git_repo(tmp_path / "two" / "dup")
+    main(["--offline", "record", str(a)])
+    main(["--offline", "record", str(b)])
+    capsys.readouterr()
+    assert main(["forget", "dup"]) == 1
+    err = capsys.readouterr().err
+    assert str(a.resolve()) in err and str(b.resolve()) in err
+    assert main(["forget", "nothing-like-this"]) == 1
+
+
+def test_note_unskip(cb_home, tmp_path, capsys):
+    from clonebook.store import Store
+    repo = make_git_repo(tmp_path / "r")
+    main(["--offline", "record", str(repo)])
+    s = Store(cb_home / "store.json"); s.load()
+    rid = next(iter(s.repos))
+    s.set_fields(rid, dismissed=True)
+    assert main(["note", "r", "--unskip"]) == 0
+    s.load()
+    assert s.repos[rid]["dismissed"] is False
+
+
+def test_list_needs_why_excludes_dismissed_and_idle_excludes_gone(cb_home, tmp_path, capsys):
+    rows = [{"id": "a", "name": "a", "why": "", "dismissed": True, "gone": False,
+             "status": "forgotten", "size": 1, "kind": "git"},
+            {"id": "b", "name": "b", "why": "", "dismissed": False, "gone": True,
+             "status": "forgotten", "size": 1, "kind": "git"},
+            {"id": "c", "name": "c", "why": "", "dismissed": False, "gone": False,
+             "status": "idle", "size": 1, "kind": "git"}]
+    cb_home.mkdir(parents=True, exist_ok=True)
+    (cb_home / "last_scan.json").write_text(json.dumps(rows))
+    from clonebook.store import Store
+    s = Store(cb_home / "store.json"); s.load()
+    for r in rows:
+        s.upsert(r["id"], path=f"/nowhere/{r['id']}", dismissed=r["dismissed"])
+    main(["list", "--needs-why", "--json"])
+    assert {r["id"] for r in json.loads(capsys.readouterr().out)} == {"c"}
+    main(["list", "--idle", "--json"])
+    assert {r["id"] for r in json.loads(capsys.readouterr().out)} == {"a", "c"}

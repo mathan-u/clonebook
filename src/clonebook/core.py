@@ -237,7 +237,7 @@ def last_rows(store: Store) -> list[dict] | None:
         return None
     store.load()
     repos = store.repos
-    rows = [{**r, **repos.get(r.get("id"), {})} for r in rows]
+    rows = [{**r, **repos[r.get("id")]} for r in rows if r.get("id") in repos]
     have = {r.get("id") for r in rows}
     rows += [entry_row(rid, e) for rid, e in repos.items() if rid not in have]
     rows.sort(key=lambda r: r["name"].lower())

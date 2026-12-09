@@ -168,7 +168,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": True, "rows": srv.rescan()})
                 return
             handler = {"/api/note": srv.note, "/api/dismiss": srv.dismiss,
-                       "/api/launch": srv.launch}.get(path)
+                       "/api/launch": srv.launch, "/api/forget": srv.forget}.get(path)
             if handler is None:
                 raise _HttpError(404, "not found")
             rid = body.get("id")
@@ -233,6 +233,19 @@ class _Server(ThreadingHTTPServer):
             row = self._row(rid)
             if row is not None:
                 row["dismissed"] = value
+        return {"ok": True}
+
+    def forget(self, rid: str, body: dict) -> dict:
+        """Drop a gone repo's entry. Refused while its folder still exists."""
+        with self.lock:
+            row = self._row(rid)
+            if row is None:
+                raise _HttpError(404, "unknown repo")
+            p = row.get("path")
+            if p and Path(p).exists():
+                raise _HttpError(409, "folder still exists; only gone repos can be forgotten")
+            self.store.remove(rid)
+            self.rows = [r for r in self.rows if r.get("id") != rid]
         return {"ok": True}
 
     def launch(self, rid: str, body: dict) -> dict:

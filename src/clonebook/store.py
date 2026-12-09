@@ -198,14 +198,27 @@ class Store:
             self.save()
             return entry
 
-    def find(self, query: str) -> tuple[str, dict] | None:
+    def remove(self, rid: str) -> dict | None:
+        """Drop one entry (clonebook's notes only; never touches files). Returns it."""
+        with self._lock():
+            self.repos = self._read()
+            entry = self.repos.pop(rid, None)
+            if entry is not None:
+                self.save()
+            return entry
+
+    def matches(self, query: str) -> list[tuple[str, dict]]:
+        """Entries matching an id, a path, or a folder name (case-insensitive)."""
         if query in self.repos:
-            return query, self.repos[query]
+            return [(query, self.repos[query])]
         target = _resolved(query)
         for rid, e in self.repos.items():
             if e.get("path") and _resolved(e["path"]) == target:
-                return rid, e
+                return [(rid, e)]
         name = query.lower()
-        hits = [(rid, e) for rid, e in self.repos.items()
+        return [(rid, e) for rid, e in self.repos.items()
                 if e.get("path") and Path(e["path"]).name.lower() == name]
+
+    def find(self, query: str) -> tuple[str, dict] | None:
+        hits = self.matches(query)
         return hits[0] if len(hits) == 1 else None

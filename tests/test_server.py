@@ -281,3 +281,46 @@ def test_note_on_vanished_row_is_200(store):
 def test_github_url_in_payload(srv):
     rows = json.loads(get(srv, "/api/repos").body)
     assert rows[0]["github_url"] == "https://github.com/o/known"
+
+
+def test_forget_gone_row(srv, store):
+    r = post(srv, "/api/forget", {"id": GONE})
+    assert r.status == 200
+    store.load()
+    assert GONE not in store.repos and KNOWN in store.repos
+    ids = {x["id"] for x in json.loads(get(srv, "/api/repos").body)}
+    assert GONE not in ids
+    assert post(srv, "/api/forget", {"id": GONE}).status == 404
+
+
+def test_forget_needs_token_and_host(srv):
+    assert post(srv, "/api/forget", {"id": GONE}, token=None).status == 403
+    assert post(srv, "/api/forget", {"id": GONE}, host="evil.com").status == 403
+    assert post(srv, "/api/forget", {"id": GONE},
+                headers={"Origin": "http://evil.com"}).status == 403
+
+
+def test_forget_existing_folder_409(store, tmp_path):
+    rows = [_row(KNOWN, path=str(tmp_path))]
+    server = make_server(store, lambda: [dict(r) for r in rows], "tok", 0)
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        assert post(server, "/api/forget", {"id": KNOWN}).status == 409
+        store.load()
+        assert KNOWN in store.repos
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_undismiss(srv, store):
+    post(srv, "/api/dismiss", {"id": KNOWN, "dismissed": True})
+    assert post(srv, "/api/dismiss", {"id": KNOWN, "dismissed": False}).status == 200
+    store.load()
+    assert store.repos[KNOWN]["dismissed"] is False
+
+
+def test_ui_has_forget_and_unskip_controls():
+    page = render([], "tok")
+    assert '"forget"' in page and '"undismiss"' in page and "/api/forget" in page
