@@ -14,11 +14,12 @@ Only when the user asked to get a GitHub repository itself (clone/download/insta
 ## Command
 
 ```
-clonebook record '<absolute path of the clone>' --via assistant --from '<link the user shared>' --label '<where they saw it>' --why '<their reason>' --summary '<what the repo does>'
+clonebook record '<absolute path of the clone>' --via=assistant --from='<link the user shared>' --label='<where they saw it>' --why='<their reason>' --summary='<what the repo does>'
 ```
 
 Rules:
 - Run it only AFTER the clone succeeded, with the clone's absolute path.
+- Always use the `--flag='value'` form (with `=`): a value that starts with `-` would otherwise be read as another flag.
 - Quote EVERY value with single quotes. Double quotes still expand `$(...)`, backticks, `$VAR` and `!`, so a pasted caption could run commands.
   - bash/zsh (POSIX): wrap in single quotes; write an embedded `'` as `'\''`.
   - PowerShell: single quotes; double an embedded `'` as `''`.

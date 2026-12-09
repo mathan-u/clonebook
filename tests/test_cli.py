@@ -288,3 +288,20 @@ def test_version_matches_pyproject():
 def test_release_workflow_gates_on_tests_and_version():
     wf = (Path(__file__).resolve().parents[1] / ".github/workflows/release.yml").read_text()
     assert "needs: test" in wf and "GITHUB_REF_NAME" in wf and "__version__" in wf
+
+
+def test_why_value_starting_with_dash_needs_equals_form(cb_home, tmp_path, capsys):
+    repo = make_git_repo(tmp_path / "r")
+    assert main(["--offline", "record", str(repo), "--why=-- try the -x flag",
+                 "--from=https://x.example/p", "--label=-weird"]) == 0
+    capsys.readouterr()
+    main(["list", "--json"])
+    row = json.loads(capsys.readouterr().out)[0]
+    assert row["why"] == "-- try the -x flag" and row["source_label"] == "-weird"
+
+
+def test_docs_recommend_equals_form():
+    root = Path(__file__).resolve().parents[1]
+    for f in ("skills/clonebook/SKILL.md", "docs/AGENTS-snippet.md"):
+        text = (root / f).read_text(encoding="utf-8")
+        assert "--why='" in text and "--from='" in text and "--why '" not in text

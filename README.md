@@ -53,11 +53,12 @@ a few words, paste the link you found it through, done.
 | `clonebook ui [--no-scan] [--no-open] [--port N]` | Open the dashboard |
 | `clonebook list [--needs-why] [--idle] [--zip] [--json]` | Show known repos in the terminal |
 | `clonebook clone URL [DEST] [--from LINK] [--why TEXT] [--label TEXT]` | `git clone`, then remember it |
-| `clonebook record PATH [--via V] [--from LINK] [--why TEXT] [--summary TEXT]` | Remember a repo that is already on disk |
-| `clonebook note NAME [--why TEXT] [--from LINK] [--label TEXT] [--tag T]` | Add a reason, source or tag to a known repo |
+| `clonebook record PATH [--via V] [--from LINK] [--why TEXT] [--label TEXT] [--summary TEXT]` | Remember a repo that is already on disk |
+| `clonebook note NAME [--why TEXT] [--from LINK] [--label TEXT] [--tag T] [--unskip]` | Add a reason, source or tag to a known repo; `--unskip` asks for a reason again after you pressed Skip |
+| `clonebook forget NAME-OR-ID` | Remove a repo from clonebook's list (only clonebook's note; your files are never touched) |
 | `clonebook roots list / add PATH / remove PATH` | Choose which folders are scanned (default: your home folder) |
 | `clonebook hook install / uninstall / status` | Turn automatic recording of `git clone` on or off |
-| `clonebook html [-o FILE]` | Write a read-only dashboard snapshot you can open or share |
+| `clonebook html [-o FILE]` | Write a read-only dashboard snapshot file (it contains your folder paths and repo names: check before sharing) |
 | `clonebook --offline ...` | Never touch the network |
 
 ## Privacy and safety
@@ -81,7 +82,14 @@ then falls back to the first paragraph of the repo's README.
   switched off. "Safe to delete" is only a hint; you delete things yourself.
 
 **The dashboard** listens on `127.0.0.1` only (not reachable from other computers), and every
-change needs a random token that exists only in the page it served you.
+change needs a random token that exists only in the page it served you. On a shared computer,
+other people logged in to the same machine can still connect to that port and read the list
+(but not change anything without the token); stop the dashboard (Ctrl-C) when you are done.
+
+**The hook in old clones.** Repos cloned while the hook was on keep a copy of clonebook's
+`.git/hooks/post-checkout`. It only acts on the very first checkout of a fresh clone, so in an
+existing repo it is a harmless no-op (and it is skipped if clonebook is not installed). Delete it
+from those repos if you like.
 
 ## Claude Code plugin
 
@@ -107,6 +115,14 @@ private repo is never marked safe); offline, that check is skipped. ZIP download
 safe, and the dashboard shows the reason for everything else. **Git-ignored files are not
 checked**: a `.env`, local database or downloaded model inside the folder is not on GitHub, so
 look before you delete.
+
+**What does scanning skip?** Dependency and cache folders (`node_modules`, `.venv`, `Library`,
+`AppData`, ...) and hidden folders whose name starts with `.`. To scan a hidden folder, add it
+with `clonebook roots add ~/.something`. Sizes marked `≥` did not count dependency folders.
+
+**Opening a terminal on Linux** is best effort: clonebook tries `gnome-terminal`, `konsole`,
+`x-terminal-emulator` and `xterm`. If yours is not detected, set `"terminal": "your-terminal"`
+in `config.json` in the data folder (or the `TERMINAL` environment variable).
 
 **Does it work on Windows?** Yes. Git for Windows runs the hook through its bundled bash, so
 install Git for Windows. Data lives in `%APPDATA%\clonebook`.
