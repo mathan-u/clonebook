@@ -39,6 +39,24 @@ def test_linux_gnome():
     assert argv[:2] == ["/usr/bin/gnome-terminal", f"--working-directory={P}"]
 
 
+def test_linux_prefers_gnome_and_konsole_over_x_terminal_emulator():
+    have = {"gnome-terminal", "konsole", "x-terminal-emulator", "xterm"}
+    which = lambda x: f"/usr/bin/{x}" if x in have else None
+    argv = build("run", P, "make", system="Linux", which=which, env={})
+    assert argv == ["/usr/bin/gnome-terminal", f"--working-directory={P}", "--",
+                    "bash", "-lc", "make; exec bash"]
+    have.discard("gnome-terminal")
+    argv = build("run", P, "make", system="Linux", which=which, env={})
+    assert argv == ["/usr/bin/konsole", "--workdir", str(P), "-e", "bash", "-lc",
+                    "make; exec bash"]
+    have.discard("konsole")
+    assert build("run", P, "make", system="Linux", which=which, env={})[0] == \
+        "/usr/bin/x-terminal-emulator"
+    have.add("foot")
+    argv = build("run", P, "make", system="Linux", which=which, env={}, terminal="foot")
+    assert argv[0] == "/usr/bin/foot"  # explicit config still wins
+
+
 def test_linux_xterm_fallback_and_env_terminal():
     which = lambda x: "/usr/bin/xterm" if x == "xterm" else None
     argv = build("run", P, "make", system="Linux", which=which, env={})

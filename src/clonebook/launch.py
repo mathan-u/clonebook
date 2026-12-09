@@ -46,9 +46,6 @@ def _linux_terminal(
         t = which(wanted)
         if t:
             return [t] + e_form
-    t = which("x-terminal-emulator")
-    if t:
-        return [t] + e_form
     t = which("gnome-terminal")
     if t:
         argv = [t, f"--working-directory={p}"]
@@ -61,10 +58,14 @@ def _linux_terminal(
         if run_cmd:
             argv += ["-e", "bash", "-lc", f"{run_cmd}; exec bash"]
         return argv
+    t = which("x-terminal-emulator")
+    if t:
+        return [t] + e_form
     t = which("xterm")
     if t:
         return [t] + e_form
-    raise LaunchError("No terminal found; set one with the TERMINAL environment variable")
+    raise LaunchError("No terminal found; set \"terminal\" in clonebook's config.json "
+                      "or the TERMINAL environment variable")
 
 
 def _editor_argv(resolved: str, path: Path, system: str) -> list[str]:
