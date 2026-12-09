@@ -1,1 +1,226 @@
-<!DOCTYPE html><html><body><script>const D=/*__DATA__*/null;const T=/*__TOKEN__*/null;</script></body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>clonebook</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1c1a; --muted: #6f6c66; --line: #e5e2dc;
+    --active: #1f8a4c; --idle: #b7791f; --forgotten: #a0522d; --accent: #2f5bd3;
+    --chip-bg: #f0eee9; --bad: #b3261e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151514; --panel: #1d1d1b; --ink: #ecebe8; --muted: #9b988f; --line: #2e2d2a;
+      --active: #4cc483; --idle: #e0a94a; --forgotten: #d98a60; --accent: #7c9cff;
+      --chip-bg: #282725; --bad: #f2b8b5; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "SF Pro Text", Inter, sans-serif; }
+  .wrap { max-width: 1320px; margin: 0 auto; padding: 32px 28px 64px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 24px; margin: 0; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); font-size: 13px; }
+  code { font: 12px ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--chip-bg); padding: 1px 5px; border-radius: 4px; }
+  .controls { display: flex; gap: 8px; align-items: center; margin: 20px 0 12px; flex-wrap: wrap; }
+  .controls input { flex: 1; min-width: 220px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--panel); color: var(--ink); font: inherit; }
+  .seg { display: flex; flex-wrap: wrap; gap: 6px; }
+  .seg button { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 5px 12px;
+    font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; }
+  .seg button.on { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  .seg .n { opacity: .7; margin-left: 4px; font-variant-numeric: tabular-nums; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  tr.dim td { opacity: .55; }
+  th { font-size: 12px; font-weight: 500; color: var(--muted); cursor: pointer; user-select: none; white-space: nowrap;
+    position: sticky; top: 0; background: var(--panel); }
+  th.sorted::after { content: " \2193"; } th.sorted.asc::after { content: " \2191"; }
+  td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .p { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+  .desc { color: var(--muted); font-size: 12px; max-width: 420px; margin-top: 2px; }
+  input.ed { width: 100%; min-width: 150px; padding: 4px 7px; border: 1px solid var(--line); border-radius: 6px;
+    background: transparent; color: var(--ink); font: inherit; font-size: 13px; }
+  input.ed:focus { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--panel); }
+  input.ed.src { font-size: 12px; margin-top: 4px; }
+  .st { font-size: 11px; min-height: 14px; color: var(--active); } .st.err { color: var(--bad); }
+  .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+  .pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .s-active { color: var(--active); } .s-idle { color: var(--idle); } .s-forgotten { color: var(--forgotten); }
+  .chip { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--chip-bg); color: var(--muted); }
+  .empty { padding: 28px; text-align: center; color: var(--muted); }
+  .btn { display: inline-block; font: inherit; font-size: 12px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px;
+    color: var(--ink); background: var(--panel); white-space: nowrap; cursor: pointer; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn.primary { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  .btn.primary:hover { opacity: .85; color: var(--panel); }
+  .acts { display: flex; gap: 4px; flex-wrap: wrap; max-width: 330px; }
+  footer { margin-top: 24px; color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>clonebook</h1>
+      <div class="sub" id="meta"></div>
+    </div>
+    <div class="sub" id="top"></div>
+  </header>
+  <div class="controls">
+    <input id="q" placeholder="Search name, why, source, tags…  (press /)" autocomplete="off">
+    <div class="seg" id="seg"></div>
+  </div>
+  <div id="view"></div>
+  <footer id="foot"></footer>
+</div>
+
+<script>
+const D = /*__DATA__*/null;
+const TOKEN = /*__TOKEN__*/null;
+const NOW = Date.now() / 1000;
+const BIG = 500 * 1024 * 1024;
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const human = n => { if (n == null) return "—"; const u = ["B","KB","MB","GB","TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return (n < 10 && i ? n.toFixed(1) : Math.round(n)) + " " + u[i]; };
+const ago = t => { if (!t) return "never"; const d = (NOW - t) / 86400; return d < 1 ? "today" : d < 60 ? Math.round(d) + "d ago" : d < 730 ? Math.round(d / 30) + "mo ago" : (d / 365).toFixed(1) + "y ago"; };
+const LABEL = {active: "Active", idle: "Idle", forgotten: "Forgotten"};
+const isHttp = u => /^https?:\/\//i.test(u || "");
+const isGithub = r => /github\.com[\/:]/i.test(r.remote || "");
+const needsWhy = r => !r.why && !r.gone && !r.dismissed;
+
+const FILTERS = [
+  ["needs", "Needs a why", needsWhy],
+  ["forgotten", "Forgotten", r => r.status === "forgotten" && !r.gone],
+  ["large", "Large (>500 MB)", r => (r.size || 0) > BIG],
+  ["zip", "ZIP downloads", r => r.kind === "zip"],
+  ["gone", "Gone", r => r.gone],
+  ["safe", "Safe to delete", r => r.safe_to_delete && !r.gone],
+  ["all", "All", () => true],
+];
+let filter = D.some(needsWhy) ? "needs" : "all";
+let query = "", sortKey = "name", sortDir = 1;
+
+function renderTop() {
+  const reclaim = D.filter(r => r.safe_to_delete && !r.gone).reduce((a, r) => a + (r.size || 0), 0);
+  $("#meta").textContent = `${D.length} repos · ${D.filter(needsWhy).length} need a why · ${human(reclaim)} safe to reclaim`;
+  $("#top").innerHTML = TOKEN ? `<button class="btn" id="rescan">↻ Rescan</button> <span id="rescan-st"></span>` : "Static snapshot (read-only)";
+  if (TOKEN) $("#rescan").onclick = rescan;
+}
+
+function renderSeg() {
+  $("#seg").innerHTML = FILTERS.map(([k, l, f]) =>
+    `<button data-f="${k}" class="${filter === k ? "on" : ""}">${esc(l)}<span class="n">${D.filter(f).length}</span></button>`).join("");
+  document.querySelectorAll("#seg button").forEach(b => b.onclick = () => { filter = b.dataset.f; render(); });
+}
+
+const COLS = [
+  ["Repo", "name"], ["Why / source", "why"], ["Status", "last_touched"],
+  ["Size", "size", "num"], ["Safe to delete?", "safe_to_delete"], ["Open", null],
+];
+
+function rowHtml(r) {
+  const edit = !!TOKEN;
+  const link = isHttp(r.source_url)
+    ? `<a href="${esc(r.source_url)}" rel="noopener noreferrer" target="_blank">${esc(r.source_label || r.source_url)}</a>` : (r.source_label ? esc(r.source_label) : "");
+  const whyCell = edit
+    ? `<input class="ed" data-k="why" value="${esc(r.why)}" placeholder="Why did you get this?" maxlength="2000">
+       <input class="ed src" data-k="source_label" value="${esc(r.source_label)}" placeholder="Where from (label)" maxlength="2000">
+       <input class="ed src" data-k="source_url" value="${esc(r.source_url)}" placeholder="https://… (link)" maxlength="2000">
+       <div class="p">${link}</div><div class="st"></div>`
+    : `${esc(r.why) || '<span class="p">no reason noted</span>'}<div class="p">${link}</div>`;
+  const safe = r.gone ? `<span class="p">folder gone</span>`
+    : r.safe_to_delete ? `✅ Yes` : `⚠️ ${esc(r.unsafe_reason || "No")}`;
+  const btn = (a, label, cls = "", title = "") => `<button class="btn ${cls}" data-act="${a}" title="${esc(title)}">${label}</button>`;
+  const acts = !TOKEN ? "" : r.gone ? (isGithub(r) ? btn("github", "GitHub") : "")
+    : [r.run ? btn("run", "▶ Run: " + esc(r.run), "primary", "Runs in a new terminal: " + r.run) : "",
+       btn("editor", "Code"), btn("terminal", "Terminal"), btn("folder", "Folder"),
+       isGithub(r) ? btn("github", "GitHub") : "",
+       !r.why && !r.dismissed ? btn("dismiss", "Skip", "", "Stop asking for a reason") : ""].join("");
+  return `<tr data-id="${esc(r.id)}" class="${r.dismissed || r.gone ? "dim" : ""}">
+    <td><b>${esc(r.name)}</b>${r.kind === "zip" ? ' <span class="chip">ZIP</span>' : ""}
+      <div class="desc">${esc(r.summary)}</div><div class="p">${esc(r.path)}</div></td>
+    <td>${whyCell}</td>
+    <td><span class="pill s-${esc(r.status)}">${esc(LABEL[r.status] || r.status)}</span><div class="p">${r.gone ? "gone" : "touched " + ago(r.last_touched)}</div></td>
+    <td class="num">${human(r.size)}</td>
+    <td>${safe}</td>
+    <td><div class="acts">${acts}</div></td></tr>`;
+}
+
+function renderTable() {
+  const f = FILTERS.find(x => x[0] === filter)[2], q = query.toLowerCase();
+  let rows = D.filter(r => f(r) && (!q || [r.name, r.path, r.why, r.summary, r.source_label, r.source_url, (r.tags || []).join(" ")]
+    .join("\n").toLowerCase().includes(q)));
+  rows.sort((a, b) => {
+    const x = a[sortKey] ?? -Infinity, y = b[sortKey] ?? -Infinity;
+    return (typeof x === "string" ? x.toLowerCase().localeCompare(String(y).toLowerCase()) : Number(x) - Number(y)) * sortDir;
+  });
+  const head = COLS.map(([l, k, c]) => `<th data-k="${k || ""}" class="${c || ""} ${k === sortKey ? "sorted" + (sortDir > 0 ? " asc" : "") : ""}">${esc(l)}</th>`).join("");
+  $("#view").innerHTML = `<div class="card"><table><thead><tr>${head}</tr></thead><tbody>${
+    rows.map(rowHtml).join("") || `<tr><td colspan="${COLS.length}" class="empty">Nothing here.</td></tr>`}</tbody></table></div>`;
+  document.querySelectorAll("th").forEach(th => th.onclick = () => {
+    const k = th.dataset.k; if (!k) return;
+    sortDir = k === sortKey ? -sortDir : (k === "name" || k === "why" ? 1 : -1); sortKey = k; renderTable();
+  });
+}
+
+function render() { renderTop(); renderSeg(); renderTable(); }
+
+async function api(path, body) {
+  const res = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Token": TOKEN}, body: JSON.stringify(body || {})});
+  let data = {}; try { data = await res.json(); } catch (e) {}
+  if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+  return data;
+}
+
+function status(tr, text, err) {
+  const el = tr.querySelector(".st"); if (!el) return;
+  el.textContent = text; el.className = "st" + (err ? " err" : "");
+  if (!err && text) setTimeout(() => { if (el.textContent === text) el.textContent = ""; }, 1800);
+}
+
+async function saveField(input) {
+  const tr = input.closest("tr"), r = D.find(x => x.id === tr.dataset.id), k = input.dataset.k;
+  if (!r || input.value === (r[k] || "")) return;
+  try {
+    await api("/api/note", {id: r.id, [k]: input.value});
+    r[k] = input.value; status(tr, "Saved");
+    renderTop(); renderSeg();
+  } catch (e) { status(tr, e.message, true); }
+}
+
+async function act(btn) {
+  const tr = btn.closest("tr"), r = D.find(x => x.id === tr.dataset.id), a = btn.dataset.act;
+  try {
+    if (a === "dismiss") { await api("/api/dismiss", {id: r.id, dismissed: true}); r.dismissed = true; render(); return; }
+    const out = await api("/api/launch", {id: r.id, action: a});
+    status(tr, out.message || "Done");
+  } catch (e) { status(tr, e.message, true); }
+}
+
+async function rescan() {
+  const st = $("#rescan-st"); st.textContent = "Scanning…";
+  try {
+    await api("/api/rescan");
+    const res = await fetch("/api/repos"); D.splice(0, D.length, ...(await res.json()));
+    render();
+  } catch (e) { st.textContent = e.message; }
+}
+
+$("#view").addEventListener("focusout", e => { if (e.target.matches("input.ed")) saveField(e.target); });
+$("#view").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches("input.ed")) e.target.blur(); });
+$("#view").addEventListener("click", e => { const b = e.target.closest("button[data-act]"); if (b) act(b); });
+$("#q").oninput = e => { query = e.target.value; renderTable(); };
+document.addEventListener("keydown", e => {
+  const t = document.activeElement && document.activeElement.tagName;
+  if (e.key === "/" && t !== "INPUT" && t !== "TEXTAREA") { e.preventDefault(); $("#q").focus(); }
+});
+$("#foot").textContent = TOKEN ? "Local dashboard on 127.0.0.1. Edits save as you leave a field." : "Exported with `clonebook html`. Read-only.";
+render();
+</script>
+</body>
+</html>
