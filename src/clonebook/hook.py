@@ -23,7 +23,8 @@ def template_dir() -> Path:
 
 def _git(*args: str) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(["git", *args], capture_output=True, text=True, timeout=20)
+        return subprocess.run(["git", *args], capture_output=True, encoding="utf-8",
+                              errors="replace", stdin=subprocess.DEVNULL, timeout=20)
     except FileNotFoundError:
         raise HookError("git is not installed or not on PATH")
     except subprocess.TimeoutExpired:

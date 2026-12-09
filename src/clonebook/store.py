@@ -16,6 +16,20 @@ _SUMMARY_RANK = {"readme": 0, "github": 1, "assistant": 2, "user": 3}
 _KEEP_IF_EMPTY = ("why", "source_url", "source_label", "tags")
 _LOCK_WAIT = 2.0
 _LOCK_STALE = 10.0
+_REPLACE_WAIT = 1.0
+
+
+def _replace(src, dst) -> None:
+    """os.replace, retried briefly: on Windows a reader or antivirus can hold the file."""
+    deadline = time.monotonic() + _REPLACE_WAIT
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
 
 
 def _new_entry(now: str) -> dict:
@@ -69,7 +83,7 @@ def atomic_write_text(file: Path, text: str) -> None:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, file)
+        _replace(tmp, file)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -86,7 +100,7 @@ class Store:
 
     def _read(self) -> dict[str, dict]:
         try:
-            text = self.file.read_text(encoding="utf-8")
+            text = self.file.read_text(encoding="utf-8-sig")
         except FileNotFoundError:
             return {}
         try:
@@ -98,7 +112,7 @@ class Store:
         except (ValueError, KeyError, TypeError):
             stamp = datetime.now().strftime("%Y%m%d%H%M%S")
             backup = self.file.with_name(f"{self.file.name}.corrupt-{stamp}")
-            os.replace(self.file, backup)
+            _replace(self.file, backup)
             print(f"clonebook: store {self.file} was unreadable; moved to {backup}",
                   file=sys.stderr)
             return {}

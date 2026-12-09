@@ -262,6 +262,16 @@ _COMMANDS = {"ui": _cmd_ui, "html": _cmd_html, "hook": _cmd_hook, "scan": _cmd_s
              "note": _cmd_note, "clone": _cmd_clone, "roots": _cmd_roots}
 
 
+def _warn_corrupt_store() -> None:
+    try:
+        backups = sorted(core.store_path().parent.glob(core.store_path().name + ".corrupt-*"))
+    except OSError:
+        return
+    if backups:
+        print(f"clonebook: warning: an unreadable store was set aside at {backups[-1]} "
+              "(your notes from before that are in it)", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     try:
@@ -272,11 +282,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
     for stream in (sys.stdout, sys.stderr):
-        try:
-            "…".encode(stream.encoding or "ascii")
-        except (UnicodeEncodeError, LookupError):
-            if hasattr(stream, "reconfigure"):
+        # Windows consoles (cp1252 etc.) can't print every why/summary: never crash on it.
+        if hasattr(stream, "reconfigure"):
+            try:
                 stream.reconfigure(errors="replace")
+            except (ValueError, OSError):
+                pass
+    _warn_corrupt_store()
     try:
         return _COMMANDS[args.cmd](args)
     except KeyboardInterrupt:

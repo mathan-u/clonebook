@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Sequence
@@ -119,15 +120,28 @@ def _row(rid: str, entry: dict, facts: dict, gone: bool) -> dict:
     return row
 
 
+def same_folder(a, b) -> bool:
+    """True if a and b name the same folder (case-insensitive disks, symlinks included)."""
+    try:
+        if os.path.exists(a) and os.path.exists(b):
+            return os.path.samefile(a, b)
+    except OSError:
+        pass
+    norm = lambda p: os.path.normcase(os.path.realpath(str(p)))
+    try:
+        return norm(a) == norm(b)
+    except (OSError, ValueError):
+        return False
+
+
 def pick_id(store: Store, remote: str | None, path: Path) -> str:
     """Remote-based id, unless another existing folder already owns that id."""
-    target = str(Path(path).resolve())
     for eid, e in store.repos.items():
-        if e.get("path") and str(Path(e["path"]).resolve()) == target:
+        if e.get("path") and same_folder(e["path"], path):
             return eid
     rid = repo_id(remote, path)
     owner = (store.repos.get(rid) or {}).get("path")
-    if owner and Path(owner).exists() and Path(owner).resolve() != Path(path).resolve():
+    if owner and Path(owner).exists() and not same_folder(owner, path):
         return repo_id(None, path)
     return rid
 
