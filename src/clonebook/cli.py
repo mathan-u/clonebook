@@ -98,12 +98,44 @@ def _print_table(rows: list[dict]) -> None:
         return
     width = max(len(r["name"]) for r in rows)
     for r in rows:
-        print(f"{r['name']:<{width}}  {r['status']:<10}  {_human(r['size']):>9}  "
+        size = ("≥" if r.get("size_approx") else "") + _human(r.get("size"))
+        print(f"{r['name']:<{width}}  {r['status']:<10}  {size:>10}  "
               f"{_trunc(r.get('why', ''))}")
 
 
+class _Progress:
+    """One self-overwriting stderr line, only when stderr is a terminal."""
+
+    def __init__(self) -> None:
+        self.on = sys.stderr.isatty()
+        self.width = 0
+
+    def __call__(self, msg: str) -> None:
+        if not self.on:
+            return
+        if len(msg) > 100:
+            msg = "…" + msg[-99:]  # keep the count at the end visible
+        sys.stderr.write("\r" + msg.ljust(self.width))
+        sys.stderr.flush()
+        self.width = len(msg)
+
+    def done(self) -> None:
+        if self.on and self.width:
+            sys.stderr.write("\r" + " " * self.width + "\r")
+            sys.stderr.flush()
+
+
+def _scan(args) -> list:
+    progress = _Progress()
+    try:
+        return core.scan_all(core.open_store(), core.get_roots(), args.offline,
+                             progress=progress if progress.on else None)
+    finally:
+        progress.done()
+
+
 def _cmd_scan(args) -> int:
-    rows = core.scan_all(core.open_store(), core.get_roots(), args.offline)
+    rows = _scan(args)
     print(f"Found {len(rows)} repos.")
     return 0
 
@@ -111,7 +143,7 @@ def _cmd_scan(args) -> int:
 def _cmd_list(args) -> int:
     rows = core.last_rows(core.open_store())
     if rows is None:
-        rows = core.scan_all(core.open_store(), core.get_roots(), args.offline)
+        rows = _scan(args)
     if args.needs_why:
         rows = [r for r in rows
                 if not r.get("why") and not r.get("gone") and not r.get("dismissed")]
@@ -244,7 +276,7 @@ def _rows_provider(args, scan: bool):
     def provider() -> list[dict]:
         store = core.open_store()
         rows = None if scan else core.last_rows(store)
-        return rows if rows is not None else core.scan_all(store, core.get_roots(), args.offline)
+        return rows if rows is not None else _scan(args)
     return provider
 
 
@@ -260,6 +292,8 @@ def _cmd_ui(args) -> int:
         scan = first[0]
         first[0] = True  # later calls (Rescan) always scan
         return _rows_provider(args, scan)()
+    if first[0] or core.last_rows(store) is None:
+        print("Scanning… (first run can take a minute)", flush=True)
     srv = server.make_server(store, provider, token, args.port)
     port = srv.server_address[1]
     url = f"http://127.0.0.1:{port}/"

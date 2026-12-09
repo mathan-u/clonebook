@@ -134,6 +134,13 @@ def same_folder(a, b) -> bool:
         return False
 
 
+def _tilde(p, home: Path) -> str:
+    try:
+        return "~" + os.sep + str(Path(p).relative_to(home)) if Path(p) != home else "~"
+    except ValueError:
+        return str(p)
+
+
 def pick_id(store: Store, remote: str | None, path: Path) -> str:
     """Remote-based id, unless another existing folder already owns that id."""
     for eid, e in store.repos.items():
@@ -157,19 +164,31 @@ def entry_row(rid: str, entry: dict, cache: dict | None = None) -> dict:
         return _row(rid, entry, facts, False)
     facts = {"remote": entry.get("remote"), "last_commit": None,
              "last_touched": None, "dirty": None, "ahead": None,
-             "behind": None, "has_upstream": False, "size": None,
+             "behind": None, "has_upstream": False, "size": None, "size_approx": False,
              "run": "", "status": "forgotten"}
     row = _row(rid, entry, facts, True)
     row["safe_to_delete"], row["unsafe_reason"] = False, "folder no longer exists"
     return row
 
 
-def scan_all(store: Store, roots: list[Path], offline: bool) -> list[dict]:
+def scan_all(store: Store, roots: list[Path], offline: bool, progress=None) -> list[dict]:
+    """Scan roots, refresh the store and caches, return dashboard rows.
+
+    progress, if given, receives short human-readable status lines.
+    """
     cache_file = data_dir() / "gh-cache.json"
     cache = _load_cache(cache_file)
     store.load()
     seen: dict[str, dict] = {}
-    for p, kind in find_repos(roots, home=Path.home()):
+    home = Path.home()
+
+    def found(root, n):
+        if progress:
+            progress(f"scanning {_tilde(root, home)}… {n} repos found")
+    repos = find_repos(roots, home=home, progress=found)
+    for i, (p, kind) in enumerate(repos, 1):
+        if progress:
+            progress(f"checking {i}/{len(repos)}: {p.name}")
         facts = repo_facts(p, kind)
         facts["remote"] = strip_credentials(facts.get("remote"))
         rid = pick_id(store, facts["remote"], p)

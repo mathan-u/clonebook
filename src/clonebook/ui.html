@@ -148,7 +148,7 @@ function rowHtml(r) {
       <div class="desc">${esc(r.summary)}</div><div class="p">${esc(r.path)}</div></td>
     <td>${whyCell}</td>
     <td><span class="pill s-${esc(r.status)}">${esc(LABEL[r.status] || r.status)}</span><div class="p">${r.gone ? "gone" : "touched " + ago(r.last_touched)}</div></td>
-    <td class="num">${human(r.size)}</td>
+    <td class="num"${r.size_approx ? ' title="At least this much: dependency folders like node_modules are not counted"' : ""}>${r.size_approx ? "≥ " : ""}${human(r.size)}</td>
     <td>${safe}</td>
     <td><div class="acts">${acts}</div></td></tr>`;
 }

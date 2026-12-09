@@ -234,3 +234,26 @@ def test_list_needs_why_excludes_dismissed_and_idle_excludes_gone(cb_home, tmp_p
     assert {r["id"] for r in json.loads(capsys.readouterr().out)} == {"c"}
     main(["list", "--idle", "--json"])
     assert {r["id"] for r in json.loads(capsys.readouterr().out)} == {"a", "c"}
+
+
+def test_scan_progress_only_on_tty(cb_home, tmp_path, capsys, monkeypatch):
+    import sys
+    make_git_repo(tmp_path / "w" / "one")
+    main(["roots", "add", str(tmp_path / "w")])
+    capsys.readouterr()
+    main(["--offline", "scan"])
+    assert capsys.readouterr().err == ""
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    main(["--offline", "scan"])
+    assert "repos found" in capsys.readouterr().err
+
+
+def test_ui_says_scanning_first(cb_home, tmp_path, capsys, monkeypatch):
+    from clonebook import server
+    main(["roots", "add", str(tmp_path)])
+
+    def fake_make_server(store, provider, token, port):
+        raise OSError("stop here")
+    monkeypatch.setattr(server, "make_server", fake_make_server)
+    main(["--offline", "ui", "--no-open"])
+    assert "Scanning" in capsys.readouterr().out

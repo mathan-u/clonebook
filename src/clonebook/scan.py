@@ -11,12 +11,16 @@ from pathlib import Path
 from . import gitsafe
 from .paths import skip_names, skip_paths, venv_python
 
-_ZIP_NAME = re.compile(r"^.+-(main|master|v?\d+(\.\d+)*)$")
+# GitHub ZIP folders end in -main, -master or a dotted version (-1.2, -v2.0.1);
+# "taxes-2023" is not one.
+_ZIP_NAME = re.compile(r"^.+-(main|master|v?\d+(\.\d+)+)$")
 _MANIFESTS = ("package.json", "pyproject.toml", "requirements.txt", "setup.py",
               "Cargo.toml", "go.mod", "Makefile")
 _ZIP_DIRS = ("Downloads", "Desktop", "Documents")
 _DAY = 86400
 _MTIME_FILE_LIMIT = 4000
+_SIZE_MAX_ENTRIES = 200_000
+_SIZE_MAX_SECONDS = 5.0
 
 
 def looks_like_zip(p: Path) -> bool:
@@ -37,13 +41,19 @@ def find_repos(
     max_depth: int = 6,
     system: str | None = None,
     home: Path | None = None,
+    progress=None,
 ) -> list[tuple[Path, str]]:
-    """Return (path, "git"|"zip") for every repo found under roots."""
+    """Return (path, "git"|"zip") for every repo found under roots.
+
+    Hidden (dot) folders are not searched unless they are themselves a root.
+    progress, if given, is called as progress(root, repos_found_so_far).
+    """
     system = system if system is not None else platform.system()
     home = home if home is not None else Path.home()
     skipped_names = skip_names(system)
     skipped_paths = set(skip_paths(home, system))
     zone_roots = {home / d for d in _ZIP_DIRS} | {Path(r) for r in roots if Path(r) != home}
+    root_set = {Path(r) for r in roots}
 
     found: list[tuple[Path, str]] = []
     seen: set[Path] = set()
@@ -62,9 +72,13 @@ def find_repos(
                 continue
             if any(e.name == ".git" for e in entries):
                 found.append((path, "git"))
+                if progress:
+                    progress(root, len(found))
                 continue
             if zone and looks_like_zip(path):
                 found.append((path, "zip"))
+                if progress:
+                    progress(root, len(found))
                 continue
             if depth >= max_depth:
                 continue
@@ -76,6 +90,8 @@ def find_repos(
                     continue
                 child = path / e.name
                 if e.name in skipped_names or child in skipped_paths:
+                    continue
+                if e.name.startswith(".") and child not in root_set:
                     continue
                 stack.append((child, depth + 1, zone or child in zone_roots))
     return sorted(found)
@@ -97,7 +113,7 @@ def detect_run(p: Path, system: str | None = None) -> str:
     pj = p / "package.json"
     if pj.exists():
         try:
-            scripts = json.loads(pj.read_text()).get("scripts", {})
+            scripts = json.loads(pj.read_text(encoding="utf-8", errors="replace")).get("scripts", {})
         except Exception:
             scripts = {}
         target = next((s for s in ("dev", "start", "serve") if s in scripts), None)
@@ -111,7 +127,7 @@ def detect_run(p: Path, system: str | None = None) -> str:
             return "docker compose up"
     mk = p / "Makefile"
     if mk.exists():
-        m = re.search(r"^(run|dev|start|serve):", mk.read_text(errors="ignore"), re.M)
+        m = re.search(r"^(run|dev|start|serve):", mk.read_text(encoding="utf-8", errors="replace"), re.M)
         if m:
             return f"make {m.group(1)}"
     if (p / "Cargo.toml").exists():
@@ -123,11 +139,16 @@ def detect_run(p: Path, system: str | None = None) -> str:
             rels = (venv_python(Path(d), system) for d in ("venv", ".venv"))
             fallback = "python" if (system or platform.system()) == "Windows" else "python3"
             py = next((str(r) for r in rels if (p / r).exists()), fallback)
-            if "streamlit" in (p / f).read_text(errors="ignore")[:4000]:
+            if "streamlit" in (p / f).read_text(encoding="utf-8", errors="replace")[:4000]:
                 return f"{py} -m streamlit run {f}"
             return f"{py} {f}"
     if (p / "index.html").exists():
-        return "open index.html"
+        system = system or platform.system()
+        if system == "Darwin":
+            return "open index.html"
+        if system == "Windows":
+            return 'start "" index.html'
+        return "xdg-open index.html"
     return ""
 
 
@@ -172,23 +193,36 @@ def _int(s: str | None) -> int | None:
         return None
 
 
-def _dir_size(p: Path) -> int:
-    total = 0
+def _dir_size(p: Path, skipped: frozenset = frozenset(),
+              max_entries: int = _SIZE_MAX_ENTRIES,
+              max_seconds: float = _SIZE_MAX_SECONDS) -> tuple[int, bool]:
+    """(bytes, approximate). Approximate means "at least": heavy dependency folders
+    (node_modules, .venv, ...) were not counted, or the walk hit its time/entry cap."""
+    total, count, approx = 0, 0, False
+    deadline = time.monotonic() + max_seconds
     stack = [p]
     while stack:
+        if count >= max_entries or time.monotonic() > deadline:
+            return total, True
         try:
             with os.scandir(stack.pop()) as it:
                 for e in it:
+                    count += 1
+                    if count >= max_entries:
+                        return total, True
                     try:
                         if e.is_dir(follow_symlinks=False):
-                            stack.append(Path(e.path))
+                            if e.name in skipped:
+                                approx = True
+                            else:
+                                stack.append(Path(e.path))
                         else:
                             total += e.stat(follow_symlinks=False).st_size
                     except OSError:
                         pass
         except OSError:
             pass
-    return total
+    return total, approx
 
 
 def _newest_mtime(p: Path, skipped: frozenset[str]) -> float | None:
@@ -224,9 +258,10 @@ def repo_facts(p: Path, kind: str, now: float | None = None) -> dict:
     facts = {"remote": None, "last_commit": None, "last_touched": None, "dirty": None,
              "ahead": None, "behind": None, "has_upstream": False,
              "unpushed_branches": None, "stashes": None, "submodules": False,
-             "size": 0, "run": "", "status": "forgotten"}
+             "size": 0, "size_approx": False, "run": "", "status": "forgotten"}
     try:
-        mtime = _newest_mtime(p, skip_names(platform.system()))
+        skipped = skip_names(platform.system())
+        mtime = _newest_mtime(p, skipped)
         mine = None
         if kind == "git":
             facts["remote"] = _git(p, "remote", "get-url", "origin") or None
@@ -251,7 +286,7 @@ def repo_facts(p: Path, kind: str, now: float | None = None) -> dict:
                 facts["stashes"] = len([ln for ln in stash.splitlines() if ln.strip()])
         touched = [t for t in (mine, mtime) if t is not None]
         facts["last_touched"] = max(touched) if touched else None
-        facts["size"] = _dir_size(p)
+        facts["size"], facts["size_approx"] = _dir_size(p, skipped)
         facts["run"] = detect_run(p)
         facts["status"] = status_for(facts["last_touched"], now)
     except Exception:

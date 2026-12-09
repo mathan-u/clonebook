@@ -48,7 +48,9 @@ def test_status_thresholds():
 
 
 def test_looks_like_zip(tmp_path):
-    for name, expect in [("x-main", True), ("x-v1.2.3", True), ("x-3", True), ("plain", False)]:
+    for name, expect in [("x-main", True), ("x-v1.2.3", True), ("x-3", False), ("plain", False),
+                         ("x-master", True), ("x-1.2", True), ("x-v2.0.1", True),
+                         ("taxes-2023", False), ("photos-v2", False)]:
         d = tmp_path / name
         d.mkdir()
         assert looks_like_zip(d) is expect
@@ -94,3 +96,54 @@ def test_detect_run_python_fallback_per_platform(tmp_path):
     assert detect_run(tmp_path, system="Windows") == "python app.py"
     assert detect_run(tmp_path, system="Linux") == "python3 app.py"
     assert detect_run(tmp_path, system="Darwin") == "python3 app.py"
+
+
+def test_dot_dirs_skipped_unless_root(tmp_path):
+    from conftest import make_git_repo
+    home = tmp_path / "home"
+    make_git_repo(home / ".hidden" / "secret")
+    make_git_repo(home / "visible")
+    got = {p.name for p, _ in find_repos([home], system="Linux", home=home)}
+    assert got == {"visible"}
+    got = {p.name for p, _ in find_repos([home / ".hidden"], system="Linux", home=home)}
+    assert got == {"secret"}
+
+
+def test_dir_size_skips_heavy_dirs_and_caps_work(tmp_path):
+    from clonebook.scan import _dir_size
+    (tmp_path / "a.txt").write_text("12345")
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "big").write_text("x" * 1000)
+    size, approx = _dir_size(tmp_path, frozenset({"node_modules"}))
+    assert size == 5 and approx is True
+    (tmp_path / "node_modules" / "big").unlink()
+    (tmp_path / "node_modules").rmdir()
+    size, approx = _dir_size(tmp_path, frozenset({"node_modules"}))
+    assert size == 5 and approx is False
+    for i in range(20):
+        (tmp_path / f"f{i}").write_text("x")
+    size, approx = _dir_size(tmp_path, frozenset(), max_entries=10)
+    assert approx is True and size <= 15
+
+
+def test_facts_have_size_approx(tree):
+    f = repo_facts(tree / "proj/a", "git")
+    assert isinstance(f["size"], int) and f["size_approx"] in (True, False)
+
+
+def test_index_html_run_command_per_os(tmp_path):
+    (tmp_path / "index.html").write_text("<p>")
+    assert detect_run(tmp_path, system="Darwin") == "open index.html"
+    assert detect_run(tmp_path, system="Windows") == 'start "" index.html'
+    assert detect_run(tmp_path, system="Linux") == "xdg-open index.html"
+
+
+def test_scan_reports_progress(cb_home, tmp_path):
+    from conftest import make_git_repo
+    from clonebook.core import scan_all
+    from clonebook.store import Store
+    make_git_repo(tmp_path / "w" / "one")
+    make_git_repo(tmp_path / "w" / "two")
+    seen = []
+    scan_all(Store(cb_home / "store.json"), [tmp_path / "w"], offline=True, progress=seen.append)
+    assert any("2 repos found" in m for m in seen)
