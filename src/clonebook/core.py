@@ -88,6 +88,10 @@ def _row(rid: str, entry: dict, facts: dict, gone: bool) -> dict:
 
 def pick_id(store: Store, remote: str | None, path: Path) -> str:
     """Remote-based id, unless another existing folder already owns that id."""
+    target = str(Path(path).resolve())
+    for eid, e in store.repos.items():
+        if e.get("path") and str(Path(e["path"]).resolve()) == target:
+            return eid
     rid = repo_id(remote, path)
     owner = (store.repos.get(rid) or {}).get("path")
     if owner and Path(owner).exists() and Path(owner).resolve() != Path(path).resolve():

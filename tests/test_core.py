@@ -87,8 +87,25 @@ def test_same_remote_two_folders_and_move(cb_home, tmp_path):
     assert len({x["id"] for x in rows}) == 2
     assert all(x["remote"] == r for x in rows)
     store.upsert("github.com/o/dup", why="keep me")
-    (tmp_path / "w/one").rename(tmp_path / "w/moved")
+    (tmp_path / "w/one").rename(tmp_path / "w/zz-moved")
     rows = scan_all(store, [tmp_path / "w"], offline=True)
-    moved = next(x for x in rows if x["name"] == "moved")
+    moved = next(x for x in rows if x["name"] == "zz-moved")
     assert moved["why"] == "keep me" and moved["id"] == "github.com/o/dup"
     assert not any(x["gone"] for x in rows)
+
+
+def test_twin_survives_when_other_twin_disappears(cb_home, tmp_path):
+    import shutil
+    r = "https://github.com/o/dup.git"
+    make_git_repo(tmp_path / "w/one", remote=r)
+    make_git_repo(tmp_path / "w/two", remote=r)
+    store = Store(cb_home / "store.json")
+    rows = scan_all(store, [tmp_path / "w"], offline=True)
+    two_id = next(x["id"] for x in rows if x["name"] == "two")
+    store.upsert("github.com/o/dup", why="one's note")
+    shutil.rmtree(tmp_path / "w/one")
+    rows = scan_all(store, [tmp_path / "w"], offline=True)
+    twos = [x for x in rows if x["name"] == "two"]
+    assert len(twos) == 1 and twos[0]["id"] == two_id and twos[0]["why"] == ""
+    one = next(x for x in rows if x["id"] == "github.com/o/dup")
+    assert one["gone"] and one["why"] == "one's note"
