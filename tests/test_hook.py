@@ -248,3 +248,26 @@ def test_template_dir_with_space(tmp_env, monkeypatch):
     assert wait_for(lambda: len(_records(tmp_env)) == 1)
     hook.uninstall()
     assert tmp_env.git_config_get("init.templateDir") is None
+
+
+def test_uninstall_without_saved_previous_leaves_setting(tmp_env):
+    import json
+    from clonebook.paths import data_dir
+    tmp_env.git_config("init.templateDir", "/old")
+    hook.install()
+    cfg_file = data_dir() / "config.json"
+    cfg = json.loads(cfg_file.read_text())
+    del cfg["hook_previous_template"]  # e.g. config.json was lost or reset
+    cfg_file.write_text(json.dumps(cfg))
+    with pytest.raises(hook.HookError, match="init.templateDir"):
+        hook.uninstall()
+    assert tmp_env.git_config_get("init.templateDir")  # not unset blindly
+
+
+def test_uninstall_with_saved_null_unsets(tmp_env):
+    import json
+    from clonebook.paths import data_dir
+    hook.install()
+    assert json.loads((data_dir() / "config.json").read_text())["hook_previous_template"] is None
+    hook.uninstall()
+    assert tmp_env.git_config_get("init.templateDir") is None

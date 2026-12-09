@@ -213,7 +213,7 @@ def _cmd_forget(args) -> int:
 def _cmd_clone(args) -> int:
     dest = args.dest or args.url.rstrip("/").replace("\\", "/").rsplit("/", 1)[-1] \
         .rsplit(":", 1)[-1].removesuffix(".git")
-    cmd = ["git", "clone", args.url] + ([args.dest] if args.dest else [])
+    cmd = ["git", "clone", "--", args.url] + ([args.dest] if args.dest else [])
     rc = subprocess.run(cmd).returncode
     if rc != 0:
         return rc
@@ -236,11 +236,11 @@ def _resolve(p: str) -> str:
 
 
 def _cmd_roots(args) -> int:
-    cfg = core.load_config()
     if args.roots_cmd == "list":
         for r in core.get_roots():
             print(r)
         return 0
+    cfg = core.load_config(strict=True)
     target = str(Path(args.path).resolve())
     if args.roots_cmd == "add":
         roots = cfg.get("roots")

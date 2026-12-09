@@ -91,9 +91,11 @@ def install() -> str:
         with open(target, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(_hook_text())
         target.chmod(0o755)
-        cfg = core.load_config()
+        cfg = core.load_config(strict=True)
         cfg[_PREV] = cur
         core.save_config(cfg)
+    except core.ConfigError as exc:
+        raise HookError(str(exc))
     except OSError as exc:
         raise HookError(f"could not write the hook template: {exc}")
     _set_global(str(ours))
@@ -103,8 +105,16 @@ def install() -> str:
 def uninstall() -> str:
     if not status()["installed"]:
         return "not installed"
-    cfg = core.load_config()
-    _set_global(cfg.get(_PREV))
+    try:
+        cfg = core.load_config(strict=True)
+    except core.ConfigError as exc:
+        raise HookError(str(exc))
+    if _PREV not in cfg:
+        # We don't know what was there before; unsetting could break the user's setup.
+        raise HookError(
+            "clonebook doesn't know your previous git template setting, so it left it alone. "
+            f"Check `git config --global {KEY}` and set or unset it yourself.")
+    _set_global(cfg[_PREV])  # null: there was no setting before, so unset it
     cfg.pop(_PREV, None)
     core.save_config(cfg)
     return "uninstalled (previous git template setting restored)"

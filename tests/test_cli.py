@@ -257,3 +257,21 @@ def test_ui_says_scanning_first(cb_home, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(server, "make_server", fake_make_server)
     main(["--offline", "ui", "--no-open"])
     assert "Scanning" in capsys.readouterr().out
+
+
+def test_roots_add_refuses_corrupt_config(cb_home, tmp_path, capsys):
+    cb_home.mkdir(parents=True, exist_ok=True)
+    (cb_home / "config.json").write_text("{oops")
+    assert main(["roots", "add", str(tmp_path)]) == 1
+    assert "config.json" in capsys.readouterr().err
+    assert (cb_home / "config.json").read_text() == "{oops"
+
+
+def test_clone_passes_double_dash(cb_home, tmp_path, monkeypatch):
+    seen = []
+
+    class R:
+        returncode = 1
+    monkeypatch.setattr(subprocess, "run", lambda cmd, *a, **k: seen.append(cmd) or R())
+    main(["clone", "--", "-uhttps://x/y.git"])
+    assert seen[0][:3] == ["git", "clone", "--"]

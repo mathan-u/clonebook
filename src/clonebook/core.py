@@ -35,7 +35,7 @@ def open_store() -> Store:
 
 def _read_json(path: Path, default):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return default
 
@@ -44,8 +44,26 @@ def _write_json(path: Path, data) -> None:
     atomic_write_text(path, json.dumps(data, indent=2, ensure_ascii=False))
 
 
-def load_config() -> dict:
-    cfg = _read_json(data_dir() / "config.json", {})
+class ConfigError(OSError):
+    """config.json exists but can't be read; refuse to overwrite it."""
+
+
+def load_config(strict: bool = False) -> dict:
+    """The settings dict. strict: raise ConfigError if config.json is unreadable."""
+    path = data_dir() / "config.json"
+    if strict:
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except FileNotFoundError:
+            return {}
+        try:
+            cfg = json.loads(text)
+        except ValueError:
+            cfg = None
+        if not isinstance(cfg, dict):
+            raise ConfigError(f"{path} is not valid JSON; fix or delete it, then try again")
+        return cfg
+    cfg = _read_json(path, {})
     return cfg if isinstance(cfg, dict) else {}
 
 
