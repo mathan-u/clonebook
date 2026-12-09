@@ -48,11 +48,12 @@ def _filter_overrides(path: Path) -> tuple | None:
     """-c settings that switch off every filter driver the repo itself defines.
 
     Filters configured by the user (e.g. git-lfs in ~/.gitconfig) are trusted and kept.
+    `--includes` matters: a repo can define drivers in a file its config includes.
     Returns None if the repo's drivers can't be safely overridden.
     """
     drivers: set = set()
     for scope in ("--local", "--worktree"):
-        r = _run(path, ("config", scope, "--null", "--name-only", "--get-regexp",
+        r = _run(path, ("config", scope, "--includes", "--null", "--name-only", "--get-regexp",
                         r"^filter\."))
         if r is None:
             return None

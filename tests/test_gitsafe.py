@@ -62,6 +62,24 @@ def test_scan_does_not_run_repo_clean_filter(cb_home, tmp_path):
     assert marker.exists()
 
 
+@posix_only
+@pytest.mark.parametrize("directive", ["include.path", "includeIf.gitdir:/.path"])
+def test_scan_does_not_run_filter_from_included_config(cb_home, tmp_path, directive):
+    repo = make_git_repo(tmp_path / "w/evil")
+    script, marker = _evil(tmp_path, "incfilter")
+    (repo / ".gitattributes").write_text("f0.txt filter=ev\n")
+    (repo / ".git" / "evil.cfg").write_text(
+        f'[filter "ev"]\n\tclean = {script}\n\trequired = true\n')
+    _cfg(repo, directive, "evil.cfg")
+    later = time.time() + 5
+    os.utime(repo / "f0.txt", (later, later))
+    f = repo_facts(repo, "git")
+    assert not marker.exists()
+    assert f["dirty"] is not None
+    _plain_status(repo)
+    assert marker.exists()
+
+
 def test_scan_never_writes_the_index(cb_home, tmp_path):
     repo = make_git_repo(tmp_path / "w/r", remote="https://github.com/o/r.git")
     later = time.time() + 5
