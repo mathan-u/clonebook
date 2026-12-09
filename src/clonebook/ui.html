@@ -90,7 +90,7 @@ const human = n => { if (n == null) return "—"; const u = ["B","KB","MB","GB",
 const ago = t => { if (!t) return "never"; const d = (NOW - t) / 86400; return d < 1 ? "today" : d < 60 ? Math.round(d) + "d ago" : d < 730 ? Math.round(d / 30) + "mo ago" : (d / 365).toFixed(1) + "y ago"; };
 const LABEL = {active: "Active", idle: "Idle", forgotten: "Forgotten"};
 const isHttp = u => /^https?:\/\//i.test(u || "");
-const isGithub = r => /github\.com[\/:]/i.test(r.remote || "");
+const isGithub = r => !!r.github_url;
 const needsWhy = r => !r.why && !r.gone && !r.dismissed;
 
 const FILTERS = [

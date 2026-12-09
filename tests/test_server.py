@@ -199,3 +199,85 @@ def test_render_escapes_script_close():
 def test_render_static_has_null_token():
     html = render([], None)
     assert "/*__DATA__*/" not in html and "/*__TOKEN__*/" not in html
+
+
+def test_render_markers_in_data_do_not_break_page():
+    import re
+    m = "/*__TOKEN__*/null /*__DATA__*/null"
+    rows = [{"name": m, "summary": m, "why": m}]
+    html = render(rows, "tok123")
+    assert html.count('const TOKEN = "tok123"') == 1
+    assert "/*__TOKEN__*/" not in html.replace(m, "")
+    data = re.search(r"const D = (.*);\nconst TOKEN", html).group(1)
+    got = json.loads(data.replace("<\\/", "</"))[0]
+    assert (got["name"], got["summary"], got["why"]) == (m, m, m)
+
+
+def test_origin_mismatch_403(srv):
+    r = post(srv, "/api/note", {"id": KNOWN, "why": "x"}, headers={"Origin": "http://evil.example"})
+    assert r.status == 403
+
+
+def test_wrong_port_host_403(srv):
+    port = srv.server_address[1]
+    assert get(srv, "/", host=f"127.0.0.1:{port + 1}").status == 403
+
+
+def test_github_action_on_gitlab_400(store):
+    rows = [_row("gitlab.com/o/r", remote="https://gitlab.com/o/r")]
+    store.upsert("gitlab.com/o/r", path="/tmp/r")
+    server = make_server(store, lambda: rows, "tok", 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        assert post(server, "/api/launch", {"id": "gitlab.com/o/r", "action": "github"}).status == 400
+    finally:
+        server.shutdown(); server.server_close()
+
+
+def test_concurrent_rescan_409(store):
+    started, release = threading.Event(), threading.Event()
+    first = [True]
+
+    def provider():
+        if first[0]:
+            first[0] = False
+            return [_row(KNOWN)]
+        started.set(); release.wait(5)
+        return [_row(KNOWN)]
+    server = make_server(store, provider, "tok", 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        t = threading.Thread(target=lambda: post(server, "/api/rescan")); t.start()
+        assert started.wait(5)
+        assert post(server, "/api/rescan").status == 409
+        release.set(); t.join()
+    finally:
+        release.set(); server.shutdown(); server.server_close()
+
+
+def test_note_on_vanished_row_is_200(store):
+    state = {"n": 0}
+
+    def provider():
+        state["n"] += 1
+        return [_row(KNOWN)] if state["n"] == 1 else []
+    server = make_server(store, provider, "tok", 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        # row vanishes from the cache between lookup and patch
+        server.rows = [_row(KNOWN)]
+        orig = server._row
+        calls = {"n": 0}
+
+        def flaky(rid):
+            calls["n"] += 1
+            return orig(rid) if calls["n"] == 1 else None
+        server._row = flaky
+        assert post(server, "/api/note", {"id": KNOWN, "why": "w"}).status == 200
+    finally:
+        server.shutdown(); server.server_close()
+
+
+def test_github_url_in_payload(srv):
+    rows = json.loads(get(srv, "/api/repos").body)
+    assert rows[0]["github_url"] == "https://github.com/o/known"

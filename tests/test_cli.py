@@ -146,3 +146,15 @@ def test_roots_add_dedupes_resolved(cb_home, tmp_path, capsys):
     main(["roots", "add", str(d)])
     main(["roots", "list"])
     assert capsys.readouterr().out.split().count(str(d.resolve())) == 1
+
+
+def test_ui_port_in_use_is_clean_error(cb_home, capsys):
+    import socket
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(1)
+    try:
+        port = s.getsockname()[1]
+        assert main(["ui", "--no-scan", "--no-open", "--port", str(port)]) == 1
+    finally:
+        s.close()
+    err = capsys.readouterr().err
+    assert err.startswith("clonebook:") and len(err.strip().splitlines()) == 1

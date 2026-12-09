@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import hmac
 import json
+import re
+import sys
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,12 +28,26 @@ class _HttpError(Exception):
         self.status, self.message = status, message
 
 
+def github_url(remote) -> str:
+    norm = normalize_remote(remote) if isinstance(remote, str) else None
+    return "https://" + norm if norm and norm.startswith("github.com/") else ""
+
+
+def _with_github(rows: list) -> list:
+    return [{**r, "github_url": github_url(r.get("remote"))} if isinstance(r, dict) else r
+            for r in rows]
+
+
+def _js(value) -> str:
+    return json.dumps(value).replace("</", "<\\/").replace("<!--", "<\\!--")
+
+
 def render(rows: list, token: str | None) -> str:
     """Fill the page template with rows and token (None = static, read-only export)."""
     html = (Path(__file__).with_name("ui.html")).read_text(encoding="utf-8")
-    data = json.dumps(rows).replace("</", "<\\/").replace("<!--", "<\\!--")
-    tok = json.dumps(token).replace("</", "<\\/")
-    return html.replace("/*__DATA__*/null", data, 1).replace("/*__TOKEN__*/null", tok, 1)
+    values = {"DATA": _js(_with_github(rows)), "TOKEN": _js(token)}
+    # One pass: inserted data is never rescanned for markers.
+    return re.sub(r"/\*__(DATA|TOKEN)__\*/null", lambda m: values[m.group(1)], html)
 
 
 def _check_text(body: dict, key: str, limit: int) -> None:
@@ -137,6 +153,9 @@ class _Handler(BaseHTTPRequestHandler):
                 raise _HttpError(404, "not found")
         except _HttpError as e:
             self._json(e.status, {"error": e.message})
+        except Exception as e:
+            print(f"clonebook: GET error: {e!r}", file=sys.stderr)
+            self._json(500, {"error": "internal error"})
 
     def do_POST(self) -> None:
         try:
@@ -159,7 +178,8 @@ class _Handler(BaseHTTPRequestHandler):
         except _HttpError as e:
             self._json(e.status, {"error": e.message})
         except Exception as e:  # never leak a traceback page
-            self._json(500, {"error": f"internal error: {e}"})
+            print(f"clonebook: POST error: {e!r}", file=sys.stderr)
+            self._json(500, {"error": "internal error"})
 
 
 class _Server(ThreadingHTTPServer):
@@ -169,21 +189,27 @@ class _Server(ThreadingHTTPServer):
         super().__init__(addr, _Handler)
         self.store, self.provider, self.token = store, provider, token
         self.lock = threading.RLock()
+        self.scan_lock = threading.Lock()
         self.rows: list[dict] = list(provider())
 
     def snapshot(self) -> list[dict]:
         with self.lock:
-            return [dict(r) for r in self.rows]
+            return _with_github(self.rows)
 
     def has_row(self, rid: str) -> bool:
         with self.lock:
             return any(r.get("id") == rid for r in self.rows)
 
-    def _row(self, rid: str) -> dict:
-        return next(r for r in self.rows if r.get("id") == rid)
+    def _row(self, rid: str) -> dict | None:
+        return next((r for r in self.rows if r.get("id") == rid), None)
 
     def rescan(self) -> int:
-        rows = list(self.provider())
+        if not self.scan_lock.acquire(blocking=False):
+            raise _HttpError(409, "scan already running")
+        try:
+            rows = list(self.provider())
+        finally:
+            self.scan_lock.release()
         with self.lock:
             self.rows = rows
         return len(rows)
@@ -193,7 +219,9 @@ class _Server(ThreadingHTTPServer):
         with self.lock:
             if fields:
                 self.store.set_fields(rid, **fields)
-                self._row(rid).update(fields)
+                row = self._row(rid)
+                if row is not None:
+                    row.update(fields)
         return {"ok": True}
 
     def dismiss(self, rid: str, body: dict) -> dict:
@@ -202,7 +230,9 @@ class _Server(ThreadingHTTPServer):
             raise _HttpError(400, "dismissed must be true or false")
         with self.lock:
             self.store.set_fields(rid, dismissed=value)
-            self._row(rid)["dismissed"] = value
+            row = self._row(rid)
+            if row is not None:
+                row["dismissed"] = value
         return {"ok": True}
 
     def launch(self, rid: str, body: dict) -> dict:
@@ -210,12 +240,15 @@ class _Server(ThreadingHTTPServer):
         if action not in ACTIONS:
             raise _HttpError(400, "unknown action")
         with self.lock:
-            row = dict(self._row(rid))
+            found = self._row(rid)
+            if found is None:
+                raise _HttpError(404, "unknown repo")
+            row = dict(found)
         if action == "github":
-            norm = normalize_remote(row.get("remote"))
-            if not norm or not norm.startswith("github.com/"):
+            url = github_url(row.get("remote"))
+            if not url:
                 raise _HttpError(400, "this repo has no GitHub remote")
-            webbrowser.open("https://" + norm)
+            webbrowser.open(url)
             return {"ok": True, "message": "Opened on GitHub"}
         if row.get("gone"):
             raise _HttpError(409, "folder no longer exists")
