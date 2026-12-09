@@ -1,0 +1,174 @@
+import os
+import stat
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from clonebook import hook
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32" and not os.environ.get("CI"),
+                                reason="needs sh + git")
+
+
+def wait_for(cond, timeout=5.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@pytest.fixture
+def tmp_env(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    gcfg = tmp_path / "gitconfig"
+    gcfg.write_text("")
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    log = shim / "shim.log"
+    (shim / "clonebook").write_bytes(f'#!/bin/sh\necho "$*" >> "{log}"\n'.encode())
+    (shim / "clonebook").chmod(0o755)
+    vals = {
+        "HOME": str(home), "USERPROFILE": str(home),
+        "GIT_CONFIG_GLOBAL": str(gcfg), "GIT_CONFIG_NOSYSTEM": "1",
+        "CLONEBOOK_HOME": str(tmp_path / "cbdata"),
+        "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@example.com",
+        "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@example.com",
+        "PATH": str(shim) + os.pathsep + os.environ["PATH"],
+    }
+    for k, v in vals.items():
+        monkeypatch.setenv(k, v)
+    env = dict(os.environ)
+
+    def git(*a, **kw):
+        return subprocess.run(["git", *a], check=True, env=env, capture_output=True,
+                              text=True, **kw)
+
+    def make_bare(name):
+        src = root / "work"
+        git("init", "-q", str(src))
+        (src / "f").write_text("x")
+        git("-C", str(src), "add", "-A")
+        git("-C", str(src), "commit", "-q", "-m", "c")
+        bare = root / name
+        git("clone", "-q", "--bare", str(src), str(bare))
+        return bare
+
+    def commit(r):
+        (r / "g").write_text("y")
+        git("-C", str(r), "add", "-A")
+        git("-C", str(r), "commit", "-q", "-m", "c2")
+
+    def get(key):
+        r = subprocess.run(["git", "config", "--global", "--get", key], env=env,
+                           capture_output=True, text=True)
+        return r.stdout.strip() or None
+
+    return SimpleNamespace(
+        root=root, env=env, make_bare=make_bare, commit=commit, git=git,
+        git_config=lambda k, v: git("config", "--global", k, v),
+        git_config_get=get,
+        log=lambda: log.read_text() if log.exists() else "")
+
+
+def _clone(tmp_env, name="dst"):
+    bare = tmp_env.make_bare("src.git")
+    return subprocess.run(["git", "clone", "-q", str(bare), str(tmp_env.root / name)],
+                          env=tmp_env.env, capture_output=True, text=True)
+
+
+def test_clone_records(tmp_env):
+    hook.install()
+    bare = tmp_env.make_bare("src.git")
+    subprocess.run(["git", "clone", str(bare), str(tmp_env.root / "dst")], check=True,
+                   env=tmp_env.env)
+    assert wait_for(lambda: "record --via git-hook" in tmp_env.log())
+    assert "dst" in tmp_env.log()
+
+
+def test_git_init_does_not_record(tmp_env):
+    hook.install()
+    r = tmp_env.root / "mine"
+    subprocess.run(["git", "init", str(r)], check=True, env=tmp_env.env)
+    tmp_env.commit(r)
+    subprocess.run(["git", "-C", str(r), "checkout", "-b", "x"], check=True, env=tmp_env.env)
+    time.sleep(1)
+    assert tmp_env.log() == ""
+
+
+def test_uninstall_restores_previous(tmp_env):
+    tmp_env.git_config("init.templateDir", "/old")
+    hook.install()
+    hook.uninstall()
+    assert tmp_env.git_config_get("init.templateDir") == "/old"
+
+
+def test_uninstall_unsets_when_no_previous(tmp_env):
+    hook.install()
+    assert tmp_env.git_config_get("init.templateDir")
+    hook.uninstall()
+    assert tmp_env.git_config_get("init.templateDir") is None
+    assert hook.uninstall() == "not installed"
+
+
+def test_install_idempotent_keeps_previous(tmp_env):
+    tmp_env.git_config("init.templateDir", "/old")
+    hook.install()
+    assert hook.install() == "already installed"
+    hook.uninstall()
+    assert tmp_env.git_config_get("init.templateDir") == "/old"
+
+
+def test_status_before_after(tmp_env):
+    s = hook.status()
+    assert s["installed"] is False and s["previous"] is None
+    tmp_env.git_config("init.templateDir", "/old")
+    hook.install()
+    s = hook.status()
+    assert s["installed"] is True and s["previous"] == "/old"
+    assert s["template_dir"] == tmp_env.git_config_get("init.templateDir")
+
+
+def test_hook_file_format(tmp_env):
+    hook.install()
+    p = hook.template_dir() / "hooks" / "post-checkout"
+    data = p.read_bytes()
+    assert data.startswith(b"#!/bin/sh\n") and b"\r" not in data
+    if os.name != "nt":
+        assert stat.S_IMODE(p.stat().st_mode) == 0o755
+
+
+def test_chained_hook_runs_and_exit_propagates(tmp_env):
+    old = tmp_env.root / "oldtpl"
+    (old / "hooks").mkdir(parents=True)
+    marker = tmp_env.root / "chained.ran"
+    h = old / "hooks" / "post-checkout"
+    h.write_bytes(f'#!/bin/sh\necho "$@" > "{marker}"\nexit 3\n'.encode())
+    h.chmod(0o755)
+    (old / "info").mkdir()
+    (old / "info" / "exclude").write_text("zzz\n")
+    tmp_env.git_config("init.templateDir", str(old))
+    hook.install()
+    ours = hook.template_dir()
+    assert (ours / "hooks" / "post-checkout.chained").exists()
+    assert (ours / "info" / "exclude").read_text() == "zzz\n"
+    # run our hook directly with a fresh-clone style argument
+    r = subprocess.run([str(ours / "hooks" / "post-checkout"), "0" * 40, "abc", "1"],
+                       env=tmp_env.env, cwd=str(tmp_env.root))
+    assert r.returncode == 3
+    assert marker.read_text().split()[0] == "0" * 40
+    assert wait_for(lambda: "record --via git-hook" in tmp_env.log())
+
+
+def test_sha256_fresh_clone_detected(tmp_env):
+    hook.install()
+    subprocess.run([str(hook.template_dir() / "hooks" / "post-checkout"), "0" * 64, "a", "1"],
+                   env=tmp_env.env, cwd=str(tmp_env.root), check=True)
+    assert wait_for(lambda: "git-hook" in tmp_env.log())

@@ -1,0 +1,17 @@
+#!/bin/sh
+# clonebook post-checkout hook: records fresh clones, then runs any chained hook.
+rc=0
+chained="$(dirname "$0")/post-checkout.chained"
+if [ -f "$chained" ] && [ -x "$chained" ]; then
+    "$chained" "$@"
+    rc=$?
+fi
+# A fresh clone passes an all-zero "previous HEAD" (40 hex for SHA-1, 64 for SHA-256).
+case "$1" in
+    *[!0]*|"") fresh=0 ;;
+    *) fresh=1 ;;
+esac
+if [ "$fresh" = 1 ] && command -v clonebook >/dev/null 2>&1; then
+    clonebook record --via git-hook "$(pwd)" >/dev/null 2>&1 &
+fi
+exit "$rc"

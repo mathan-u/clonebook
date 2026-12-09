@@ -54,6 +54,12 @@ def build_parser() -> argparse.ArgumentParser:
     rs.add_parser("list")
     rs.add_parser("add").add_argument("path")
     rs.add_parser("remove").add_argument("path")
+
+    p = sub.add_parser("hook", help="record every future git clone automatically")
+    hs = p.add_subparsers(dest="hook_cmd", required=True)
+    hs.add_parser("install")
+    hs.add_parser("uninstall")
+    hs.add_parser("status")
     return parser
 
 
@@ -191,7 +197,23 @@ def _cmd_roots(args) -> int:
     return 0
 
 
-_COMMANDS = {"scan": _cmd_scan, "list": _cmd_list, "record": _cmd_record,
+def _cmd_hook(args) -> int:
+    from clonebook import hook
+    try:
+        if args.hook_cmd == "status":
+            st = hook.status()
+            print(f"installed: {'yes' if st['installed'] else 'no'}")
+            print(f"template dir: {st['template_dir'] or '-'}")
+            print(f"previous: {st['previous'] or '-'}")
+        else:
+            print(getattr(hook, args.hook_cmd)())
+    except hook.HookError as exc:
+        print(f"clonebook: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+_COMMANDS = {"hook": _cmd_hook, "scan": _cmd_scan, "list": _cmd_list, "record": _cmd_record,
              "note": _cmd_note, "clone": _cmd_clone, "roots": _cmd_roots}
 
 
