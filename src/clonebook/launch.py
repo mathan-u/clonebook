@@ -28,12 +28,9 @@ def _mac_terminal(path: Path, run_cmd: str) -> list[str]:
     ]
 
 
-def _windows_terminal(path: Path, run_cmd: str, which: Callable) -> list[str]:
-    wt = which("wt")
-    tail = ["cmd", "/k", run_cmd] if run_cmd else []
-    if wt:
-        return [wt, "-d", str(path)] + tail
-    return ["cmd", "/c", "start", "", "/D", str(path), "cmd"] + (["/k", run_cmd] if run_cmd else [])
+def _windows_terminal(run_cmd: str) -> list[str]:
+    # The path never appears in argv; launch() passes it as cwd instead.
+    return ["cmd", "/k", run_cmd] if run_cmd else ["cmd"]
 
 
 def _linux_terminal(
@@ -70,6 +67,16 @@ def _linux_terminal(
     raise LaunchError("No terminal found; set one with the TERMINAL environment variable")
 
 
+def _editor_argv(resolved: str, path: Path, system: str) -> list[str]:
+    if (system == "Windows" and resolved.lower().endswith((".cmd", ".bat"))
+            and any(c in str(path) for c in '&|<>^%!"')):
+        raise LaunchError(
+            "This folder name has characters that can't be passed safely to "
+            f"{Path(resolved).name}; use Folder or Terminal instead"
+        )
+    return [resolved, str(path)]
+
+
 def build(
     action: str,
     path: Path,
@@ -99,11 +106,11 @@ def build(
             resolved = which(editor)
             if not resolved:
                 raise LaunchError(f"Editor '{editor}' not found on PATH")
-            return [resolved, str(path)]
+            return _editor_argv(resolved, path, system)
         for name in _EDITORS:
             found = which(name)
             if found:
-                return [found, str(path)]
+                return _editor_argv(found, path, system)
         raise LaunchError("No editor found; set one in settings")
 
     if action in ("terminal", "run"):
@@ -115,7 +122,7 @@ def build(
         if system == "Darwin":
             return _mac_terminal(path, run_cmd)
         if system == "Windows":
-            return _windows_terminal(path, run_cmd, which)
+            return _windows_terminal(run_cmd)
         return _linux_terminal(path, run_cmd, which, env, terminal)
 
     raise LaunchError(f"Unknown action: {action}")
@@ -130,6 +137,13 @@ def launch(action: str, path: Path, run_cmd: str = "", **cfg) -> str:
     try:
         if action == "folder" and system == "Windows":
             os.startfile(str(path))  # type: ignore[attr-defined]
+        elif system == "Windows" and action in ("terminal", "run"):
+            # Raw string so the scanned command's quotes reach cmd verbatim.
+            cmdline = "cmd /k " + run_cmd if action == "run" else "cmd"
+            subprocess.Popen(
+                cmdline, cwd=str(path),
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10),
+            )
         else:
             kwargs: dict = dict(
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL

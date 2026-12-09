@@ -1,10 +1,11 @@
 import re
 import shlex
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from clonebook.launch import LaunchError, build
+from clonebook.launch import LaunchError, build, launch
 
 P = Path("/tmp/My Repos/it's-ñ")
 
@@ -53,16 +54,33 @@ def test_linux_no_terminal_raises():
         build("terminal", P, system="Linux", which=lambda x: None, env={})
 
 
-def test_windows_wt():
-    argv = build("run", P, "npm run dev", system="Windows", which=lambda x: "wt.exe" if x == "wt" else None, env={})
-    assert argv[:3] == ["wt.exe", "-d", str(P)] and argv[-1] == "npm run dev"
+def test_windows_run_never_puts_path_in_argv():
+    argv = build("run", Path("C:/x/proj&calc"), "npm run dev", system="Windows", which=lambda x: "wt.exe", env={})
+    assert argv == ["cmd", "/k", "npm run dev"]
 
 
-def test_windows_no_wt_run():
-    argv = build("run", P, "npm run dev", system="Windows", which=lambda x: None, env={})
-    assert argv == ["cmd", "/c", "start", "", "/D", str(P), "cmd", "/k", "npm run dev"]
-    argv = build("terminal", P, system="Windows", which=lambda x: None, env={})
-    assert argv == ["cmd", "/c", "start", "", "/D", str(P), "cmd"]
+def test_windows_terminal_argv():
+    assert build("terminal", P, system="Windows", which=lambda x: "wt.exe", env={}) == ["cmd"]
+
+
+def test_windows_cmd_editor_rejects_metachar_path():
+    with pytest.raises(LaunchError, match="code.cmd"):
+        build("editor", Path("C:/x/proj&calc"), system="Windows", which=lambda x: "C:/bin/code.cmd", env={})
+
+
+def test_windows_exe_editor_allows_metachar_path():
+    p = Path("C:/x/proj&calc")
+    assert build("editor", p, system="Windows", which=lambda x: "C:/bin/code.exe", env={}) == ["C:/bin/code.exe", str(p)]
+
+
+def test_windows_launch_passes_raw_cmdline_and_cwd(monkeypatch):
+    calls = []
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: calls.append((a, k)))
+    msg = launch("run", Path("C:/x/proj&calc"), 'python "my app.py"', system="Windows", which=lambda x: None, env={})
+    assert calls[0][0] == ('cmd /k python "my app.py"',)
+    assert calls[0][1]["cwd"] == str(Path("C:/x/proj&calc"))
+    assert "creationflags" in calls[0][1]
+    assert msg.startswith("Running")
 
 
 def test_no_editor_raises():
