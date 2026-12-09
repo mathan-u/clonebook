@@ -159,9 +159,10 @@ def test_chained_hook_runs_and_exit_propagates(tmp_env):
     ours = hook.template_dir()
     assert (ours / "hooks" / "post-checkout.chained").exists()
     assert (ours / "info" / "exclude").read_text() == "zzz\n"
-    # run our hook directly with a fresh-clone style argument
+    # run our hook directly (inside a real clone) with a fresh-clone style argument
+    assert _clone(tmp_env, "pre").returncode in (0, 3)  # git propagates the hook's code
     r = subprocess.run([str(ours / "hooks" / "post-checkout"), "0" * 40, "abc", "1"],
-                       env=tmp_env.env, cwd=str(tmp_env.root))
+                       env=tmp_env.env, cwd=str(tmp_env.root / "pre"))
     assert r.returncode == 3
     assert marker.read_text().split()[0] == "0" * 40
     assert wait_for(lambda: "record --via git-hook" in tmp_env.log())
@@ -169,6 +170,81 @@ def test_chained_hook_runs_and_exit_propagates(tmp_env):
 
 def test_sha256_fresh_clone_detected(tmp_env):
     hook.install()
-    subprocess.run([str(hook.template_dir() / "hooks" / "post-checkout"), "0" * 64, "a", "1"],
-                   env=tmp_env.env, cwd=str(tmp_env.root), check=True)
+    assert _clone(tmp_env, "pre").returncode == 0
     assert wait_for(lambda: "git-hook" in tmp_env.log())
+    subprocess.run([str(hook.template_dir() / "hooks" / "post-checkout"), "0" * 64, "a", "1"],
+                   env=tmp_env.env, cwd=str(tmp_env.root / "pre"), check=True)
+    assert wait_for(lambda: len(_records(tmp_env)) == 2)
+
+
+def _records(tmp_env):
+    return [l for l in tmp_env.log().splitlines() if "record --via git-hook" in l]
+
+
+def test_reinstall_no_previous_has_no_stale_chained(tmp_env):
+    old = tmp_env.root / "tplA"
+    (old / "hooks").mkdir(parents=True)
+    h = old / "hooks" / "post-checkout"
+    h.write_bytes(b"#!/bin/sh\nexit 0\n")
+    h.chmod(0o755)
+    tmp_env.git_config("init.templateDir", str(old))
+    hook.install()
+    hook.uninstall()
+    tmp_env.git_config("init.templateDir", str(tmp_env.root / "tplB"))  # nonexistent
+    hook.install()
+    hooks = hook.template_dir() / "hooks"
+    assert not (hooks / "post-checkout.chained").exists()
+    hook.uninstall()
+    tmp_env.git("config", "--global", "--unset", "init.templateDir")
+    hook.install()
+    assert not (hooks / "post-checkout.chained").exists()
+
+
+def test_reinstall_over_template_without_hook_records_once(tmp_env):
+    a = tmp_env.root / "tplA"
+    (a / "hooks").mkdir(parents=True)
+    ha = a / "hooks" / "post-checkout"
+    ha.write_bytes(b"#!/bin/sh\nexit 0\n")
+    ha.chmod(0o755)
+    tmp_env.git_config("init.templateDir", str(a))
+    hook.install()
+    hook.uninstall()
+    b = tmp_env.root / "tplB"
+    (b / "info").mkdir(parents=True)
+    tmp_env.git_config("init.templateDir", str(b))
+    hook.install()
+    assert not (hook.template_dir() / "hooks" / "post-checkout.chained").exists()
+    assert _clone(tmp_env).returncode == 0
+    assert wait_for(lambda: len(_records(tmp_env)) >= 1)
+    time.sleep(1)
+    assert len(_records(tmp_env)) == 1
+
+
+def test_worktree_add_does_not_record(tmp_env):
+    hook.install()
+    assert _clone(tmp_env).returncode == 0
+    assert wait_for(lambda: len(_records(tmp_env)) == 1)
+    dst = tmp_env.root / "dst"
+    tmp_env.git("-C", str(dst), "worktree", "add", "-q", str(tmp_env.root / "wt"), "-b", "w")
+    time.sleep(1)
+    assert len(_records(tmp_env)) == 1
+
+
+def test_unborn_init_checkout_does_not_record(tmp_env):
+    hook.install()
+    r = tmp_env.root / "fresh"
+    tmp_env.git("init", "-q", str(r))
+    tmp_env.git("-C", str(r), "checkout", "-q", "-b", "x")
+    time.sleep(1)
+    assert tmp_env.log() == ""
+
+
+def test_template_dir_with_space(tmp_env, monkeypatch):
+    monkeypatch.setenv("CLONEBOOK_HOME", str(tmp_env.root / "my data"))
+    tmp_env.env["CLONEBOOK_HOME"] = str(tmp_env.root / "my data")
+    hook.install()
+    assert hook.status()["installed"]
+    assert _clone(tmp_env).returncode == 0
+    assert wait_for(lambda: len(_records(tmp_env)) == 1)
+    hook.uninstall()
+    assert tmp_env.git_config_get("init.templateDir") is None

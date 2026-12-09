@@ -76,6 +76,7 @@ def install() -> str:
     if _same(cur, ours):
         return "already installed"
     try:
+        shutil.rmtree(ours, ignore_errors=True)  # rebuild from scratch: no stale .chained
         if cur:
             src = Path(os.path.expanduser(cur))
             if src.is_dir():

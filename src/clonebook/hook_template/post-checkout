@@ -12,6 +12,9 @@ case "$1" in
     *) fresh=1 ;;
 esac
 if [ "$fresh" = 1 ] && command -v clonebook >/dev/null 2>&1; then
-    clonebook record --via git-hook "$(pwd)" >/dev/null 2>&1 &
+    # .git must be a directory (not a worktree/submodule) and an origin must exist
+    # (not a fresh local `git init`); checked in the background so a clone never waits.
+    ( [ -d .git ] && git config --get remote.origin.url >/dev/null 2>&1 \
+        && clonebook record --via git-hook "$(pwd)" ) >/dev/null 2>&1 &
 fi
 exit "$rc"
