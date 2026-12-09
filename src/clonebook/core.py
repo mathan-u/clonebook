@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from pathlib import Path
 from typing import Sequence
 
+from clonebook import gitsafe
 from clonebook.describe import describe
 from clonebook.paths import data_dir, default_roots
 from clonebook.scan import find_repos, repo_facts
@@ -150,13 +150,7 @@ def record(store: Store, path: Path, via: str, source_url: str = "", why: str = 
     kind = "git" if (path / ".git").exists() else "zip"
     remote = None
     if kind == "git":
-        try:
-            r = subprocess.run(["git", "-C", str(path), "remote", "get-url", "origin"],
-                               capture_output=True, text=True, timeout=20)
-            if r.returncode == 0:
-                remote = strip_credentials(r.stdout.strip()) or None
-        except Exception:
-            pass
+        remote = strip_credentials(gitsafe.output(path, "remote", "get-url", "origin")) or None
     store.load()
     rid = pick_id(store, remote, path)
     existing = store.repos.get(rid)

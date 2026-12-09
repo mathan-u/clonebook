@@ -5,10 +5,10 @@ import json
 import os
 import platform
 import re
-import subprocess
 import time
 from pathlib import Path
 
+from . import gitsafe
 from .paths import skip_names, skip_paths, venv_python
 
 _ZIP_NAME = re.compile(r"^.+-(main|master|v?\d+(\.\d+)*)$")
@@ -132,13 +132,8 @@ def detect_run(p: Path, system: str | None = None) -> str:
 
 
 def _git(p: Path, *args: str) -> str | None:
-    """Run git in p; stripped stdout, or None on any failure or timeout."""
-    try:
-        r = subprocess.run(["git", "-C", str(p), *args], capture_output=True,
-                           text=True, timeout=20)
-    except Exception:
-        return None
-    return r.stdout.strip() if r.returncode == 0 else None
+    """Run git in p (hardened, read-only); stripped stdout, or None on failure."""
+    return gitsafe.output(p, *args)
 
 
 def _int(s: str | None) -> int | None:
@@ -210,7 +205,10 @@ def repo_facts(p: Path, kind: str, now: float | None = None) -> dict:
             if email:
                 mine = _int(_git(p, "log", "-1", "--format=%ct", "--fixed-strings",
                                  f"--author={email}"))
-            porcelain = _git(p, "status", "--porcelain")
+            # Submodule status would run git (and its config) inside each submodule.
+            facts["submodules"] = (p / ".gitmodules").exists()
+            sub = ("--ignore-submodules=all",) if facts["submodules"] else ()
+            porcelain = _git(p, "status", "--porcelain", *sub)
             if porcelain is not None:
                 facts["dirty"] = len([ln for ln in porcelain.splitlines() if ln.strip()])
             counts = (_git(p, "rev-list", "--left-right", "--count", "HEAD...@{u}") or "").split()
