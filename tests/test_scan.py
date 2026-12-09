@@ -1,6 +1,8 @@
 import os
 import time
+from pathlib import Path
 
+from clonebook.paths import venv_python
 from clonebook.scan import detect_run, find_repos, looks_like_zip, repo_facts, status_for
 
 
@@ -78,10 +80,17 @@ def test_detect_run_cargo_go_and_priority(tmp_path):
 
 def test_detect_run_uses_relative_venv(tmp_path):
     repo = tmp_path / "My Repo"
-    (repo / ".venv/bin").mkdir(parents=True)
-    (repo / ".venv/bin/python").write_text("")
+    rel = str(venv_python(Path(".venv")))
+    (repo / rel).parent.mkdir(parents=True)
+    (repo / rel).write_text("")
     (repo / "server.py").write_text("print(1)")
-    rel = os.path.join(".venv", "bin", "python")
     got = detect_run(repo)
     assert got == f"{rel} server.py"
     assert "My Repo" not in got and str(tmp_path) not in got
+
+
+def test_detect_run_python_fallback_per_platform(tmp_path):
+    (tmp_path / "app.py").write_text("print(1)")
+    assert detect_run(tmp_path, system="Windows") == "python app.py"
+    assert detect_run(tmp_path, system="Linux") == "python3 app.py"
+    assert detect_run(tmp_path, system="Darwin") == "python3 app.py"

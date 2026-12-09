@@ -92,7 +92,7 @@ def status_for(ts: float | None, now: float) -> str:
     return "forgotten"
 
 
-def detect_run(p: Path) -> str:
+def detect_run(p: Path, system: str | None = None) -> str:
     """Best-effort guess at how to start a repo. Returns a shell command or ''."""
     pj = p / "package.json"
     if pj.exists():
@@ -120,8 +120,9 @@ def detect_run(p: Path) -> str:
         return "go run ."
     for f in ("server.py", "app.py", "main.py"):
         if (p / f).exists():
-            rels = (venv_python(Path(d)) for d in ("venv", ".venv"))
-            py = next((str(r) for r in rels if (p / r).exists()), "python3")
+            rels = (venv_python(Path(d), system) for d in ("venv", ".venv"))
+            fallback = "python" if (system or platform.system()) == "Windows" else "python3"
+            py = next((str(r) for r in rels if (p / r).exists()), fallback)
             if "streamlit" in (p / f).read_text(errors="ignore")[:4000]:
                 return f"{py} -m streamlit run {f}"
             return f"{py} {f}"
