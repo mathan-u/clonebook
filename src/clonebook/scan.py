@@ -9,7 +9,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .paths import skip_names, skip_paths
+from .paths import skip_names, skip_paths, venv_python
 
 _ZIP_NAME = re.compile(r"^.+-(main|master|v?\d+(\.\d+)*)$")
 _MANIFESTS = ("package.json", "pyproject.toml", "requirements.txt", "setup.py",
@@ -120,10 +120,8 @@ def detect_run(p: Path) -> str:
         return "go run ."
     for f in ("server.py", "app.py", "main.py"):
         if (p / f).exists():
-            bindirs = ("Scripts", "bin") if os.name == "nt" else ("bin",)
-            exe = "python.exe" if os.name == "nt" else "python"
-            py = next((str(v) for d in ("venv", ".venv") for b in bindirs
-                       if (v := p / d / b / exe).exists()), "python3")
+            rels = (venv_python(Path(d)) for d in ("venv", ".venv"))
+            py = next((str(r) for r in rels if (p / r).exists()), "python3")
             if "streamlit" in (p / f).read_text(errors="ignore")[:4000]:
                 return f"{py} -m streamlit run {f}"
             return f"{py} {f}"

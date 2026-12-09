@@ -74,3 +74,14 @@ def test_detect_run_cargo_go_and_priority(tmp_path):
     assert detect_run(tmp_path) == "cargo run"
     (tmp_path / "Makefile").write_text("run:\n\techo\n")
     assert detect_run(tmp_path) == "make run"
+
+
+def test_detect_run_uses_relative_venv(tmp_path):
+    repo = tmp_path / "My Repo"
+    (repo / ".venv/bin").mkdir(parents=True)
+    (repo / ".venv/bin/python").write_text("")
+    (repo / "server.py").write_text("print(1)")
+    rel = os.path.join(".venv", "bin", "python")
+    got = detect_run(repo)
+    assert got == f"{rel} server.py"
+    assert "My Repo" not in got and str(tmp_path) not in got

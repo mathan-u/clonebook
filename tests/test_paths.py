@@ -18,3 +18,11 @@ def test_skips():
     assert "Library" in skip_names("Darwin") and "AppData" in skip_names("Windows")
     sp = skip_paths(Path("/h"), "Darwin")
     assert Path("/h/.claude/plugins") in sp and Path("/h/.vscode/extensions") in sp
+
+
+def test_venv_python():
+    from clonebook.paths import venv_python
+    v = Path(".venv")
+    assert venv_python(v, "Windows") == v / "Scripts" / "python.exe"
+    assert venv_python(v, "Linux") == v / "bin" / "python"
+    assert venv_python(v, "Darwin") == v / "bin" / "python"

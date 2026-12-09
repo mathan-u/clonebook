@@ -58,3 +58,11 @@ def skip_paths(home: Path, system: str) -> list[Path]:
         home / ".vscode" / "extensions",
         home / "go" / "pkg",
     ]
+
+
+def venv_python(venv_dir: Path, system: str | None = None) -> Path:
+    """Path of the Python interpreter inside a virtualenv directory."""
+    system = system if system is not None else platform.system()
+    if system == "Windows":
+        return venv_dir / "Scripts" / "python.exe"
+    return venv_dir / "bin" / "python"
