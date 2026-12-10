@@ -1,12 +1,65 @@
-# clonebook
+<p align="center">
+  <a href="https://github.com/mathan-u/clonebook">
+    <img alt="clonebook" src="https://raw.githubusercontent.com/mathan-u/clonebook/main/docs/logo.svg?sanitize=true" width="420">
+  </a>
+</p>
 
-**You saw a cool GitHub repo in a reel, cloned it, and forgot why. clonebook remembers.**
+<h2 align="center">Remember why you cloned it</h2>
 
-It finds every GitHub repo you have downloaded, explains each one in plain words,
-remembers where you found it (like an Instagram reel link) and why you wanted it, and
-shows it all in a simple dashboard on your own computer. Nothing is uploaded anywhere.
+<p align="center">
+  <em>git clone</em>
+  · <em>ZIP downloads</em>
+  · <em>AI assistants</em>
+  <br/>
+  <em>Windows</em>
+  · <em>macOS</em>
+  · <em>Linux</em>
+</p>
+
+<p align="center">
+  <a href="https://github.com/mathan-u/clonebook/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/mathan-u/clonebook/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://pypi.org/project/clonebook/"><img alt="PyPI" src="https://img.shields.io/pypi/v/clonebook?color=2da44e"></a>
+  <a href="https://pypi.org/project/clonebook/"><img alt="Python versions" src="https://img.shields.io/pypi/pyversions/clonebook"></a>
+  <img alt="Zero dependencies" src="https://img.shields.io/badge/dependencies-0-2da44e">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
+</p>
+
+## Intro
+
+You saw a cool GitHub repo in a reel, cloned it, and forgot why. clonebook remembers.
+
+It finds every repo you have downloaded, explains each one in plain words, remembers where
+you found it (like an Instagram reel link) and why you wanted it, and tells you which ones are
+safe to delete. Everything stays on your own computer.
+
+### Before
+
+```
+$ ls ~/Projects
+awesome  cua  flask  next.js  paperless-ngx  postiz-app  system-design-primer
+```
+
+### After
+
+```
+$ clonebook list
+paperless-ngx         active        412.0 MB  Scan and organize my paper documents
+system-design-primer  active         96.0 MB  Study system design for interviews
+cua                   idle          240.0 MB  Let AI agents use a computer
+postiz-app            forgotten     520.0 MB  Schedule social posts for the side proj…
+flask                 idle           38.0 MB
+awesome               forgotten      14.0 MB
+```
+
+Or open the dashboard with `clonebook ui`:
 
 ![The clonebook dashboard](https://raw.githubusercontent.com/mathan-u/clonebook/main/docs/screenshot.png)
+
+---
+
+**[Install](#install)** · **[Quick start](#60-second-quick-start)** · **[Commands](#commands)** · **[Privacy and safety](#privacy-and-safety)** · **[Claude Code plugin](#claude-code-plugin)** · **[FAQ](#faq)**
+
+---
 
 ## Install
 
@@ -134,7 +187,12 @@ chains to any existing `post-checkout`. `hook uninstall` restores your original 
 
 **Can I use it without the hook?** Yes. `scan` plus the dashboard's "why" prompts is enough.
 
-## Development
+## Contributing
+
+Bug reports and pull requests are welcome at
+[github.com/mathan-u/clonebook/issues](https://github.com/mathan-u/clonebook/issues).
+
+### Development
 
 ```
 python -m venv .venv && .venv/bin/pip install -e . pytest
@@ -142,4 +200,6 @@ python -m venv .venv && .venv/bin/pip install -e . pytest
 python scripts/demo_data.py demo.html   # fake-data dashboard, used for the screenshot
 ```
 
-MIT licensed.
+## License
+
+[MIT](LICENSE)
