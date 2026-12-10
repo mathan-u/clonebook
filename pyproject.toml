@@ -26,6 +26,10 @@ classifiers = [
 ]
 dependencies = []
 
+[project.urls]
+Homepage = "https://github.com/mathan-u/clonebook"
+Issues = "https://github.com/mathan-u/clonebook/issues"
+
 [project.optional-dependencies]
 dev = ["pytest"]
 

@@ -6,7 +6,7 @@ It finds every GitHub repo you have downloaded, explains each one in plain words
 remembers where you found it (like an Instagram reel link) and why you wanted it, and
 shows it all in a simple dashboard on your own computer. Nothing is uploaded anywhere.
 
-![The clonebook dashboard](docs/screenshot.png)
+![The clonebook dashboard](https://raw.githubusercontent.com/mathan-u/clonebook/main/docs/screenshot.png)
 
 ## Install
 
@@ -94,12 +94,11 @@ from those repos if you like.
 ## Claude Code plugin
 
 ```
-/plugin marketplace add <owner>/clonebook
+/plugin marketplace add mathan-u/clonebook
 /plugin install clonebook@clonebook
 ```
 
-`<owner>` is a placeholder: replace it with the GitHub account that hosts this repo. The
-plugin teaches Claude to run `clonebook record` after it clones a repo for you. It needs the
+The plugin teaches Claude to run `clonebook record` after it clones a repo for you. It needs the
 `clonebook` command installed (see Install).
 
 ## FAQ
