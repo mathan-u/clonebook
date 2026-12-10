@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from clonebook import hook
+from conftest import hook_cmd
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32" and not os.environ.get("CI"),
                                 reason="needs sh + git")
@@ -161,7 +162,7 @@ def test_chained_hook_runs_and_exit_propagates(tmp_env):
     assert (ours / "info" / "exclude").read_text() == "zzz\n"
     # run our hook directly (inside a real clone) with a fresh-clone style argument
     assert _clone(tmp_env, "pre").returncode in (0, 3)  # git propagates the hook's code
-    r = subprocess.run([str(ours / "hooks" / "post-checkout"), "0" * 40, "abc", "1"],
+    r = subprocess.run(hook_cmd(ours / "hooks" / "post-checkout") + ["0" * 40, "abc", "1"],
                        env=tmp_env.env, cwd=str(tmp_env.root / "pre"))
     assert r.returncode == 3
     assert marker.read_text().split()[0] == "0" * 40
@@ -172,7 +173,7 @@ def test_sha256_fresh_clone_detected(tmp_env):
     hook.install()
     assert _clone(tmp_env, "pre").returncode == 0
     assert wait_for(lambda: "git-hook" in tmp_env.log())
-    subprocess.run([str(hook.template_dir() / "hooks" / "post-checkout"), "0" * 64, "a", "1"],
+    subprocess.run(hook_cmd(hook.template_dir() / "hooks" / "post-checkout") + ["0" * 64, "a", "1"],
                    env=tmp_env.env, cwd=str(tmp_env.root / "pre"), check=True)
     assert wait_for(lambda: len(_records(tmp_env)) == 2)
 

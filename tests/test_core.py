@@ -3,7 +3,7 @@ from pathlib import Path
 
 from clonebook.core import record, safe_to_delete, scan_all, strip_credentials
 from clonebook.store import Store
-from conftest import make_git_repo
+from conftest import make_git_repo, rmtree_force
 
 
 _SAFE = {"kind": "git", "remote": "https://github.com/o/r.git", "dirty": 0, "ahead": 0,
@@ -119,8 +119,7 @@ def test_scan_rows_gone_and_added_via(cb_home, tmp_path):
     gone = make_git_repo(tmp_path / "w/gone")
     store = Store(cb_home / "store.json")
     scan_all(store, [tmp_path / "w"], offline=True)
-    import shutil
-    shutil.rmtree(gone)
+    rmtree_force(gone)
     store.upsert(next(i for i, e in store.repos.items() if e["path"].endswith("keep")),
                  added_via="manual")
     rows = scan_all(store, [tmp_path / "w"], offline=True)
@@ -178,7 +177,6 @@ def test_same_remote_two_folders_and_move(cb_home, tmp_path):
 
 
 def test_twin_survives_when_other_twin_disappears(cb_home, tmp_path):
-    import shutil
     r = "https://github.com/o/dup.git"
     make_git_repo(tmp_path / "w/one", remote=r)
     make_git_repo(tmp_path / "w/two", remote=r)
@@ -186,7 +184,7 @@ def test_twin_survives_when_other_twin_disappears(cb_home, tmp_path):
     rows = scan_all(store, [tmp_path / "w"], offline=True)
     two_id = next(x["id"] for x in rows if x["name"] == "two")
     store.upsert("github.com/o/dup", why="one's note")
-    shutil.rmtree(tmp_path / "w/one")
+    rmtree_force(tmp_path / "w/one")
     rows = scan_all(store, [tmp_path / "w"], offline=True)
     twos = [x for x in rows if x["name"] == "two"]
     assert len(twos) == 1 and twos[0]["id"] == two_id and twos[0]["why"] == ""

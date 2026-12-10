@@ -72,3 +72,31 @@ def cb_home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(fake_home))
     monkeypatch.setenv("USERPROFILE", str(fake_home))
     return data
+
+
+def rmtree_force(path):
+    """shutil.rmtree that also removes git's read-only object files on Windows."""
+    import shutil
+    import stat
+
+    def onerror(func, p, _exc):
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+
+    shutil.rmtree(path, onerror=onerror)
+
+
+def hook_cmd(script):
+    """Command list that runs a shell hook script directly, on every OS.
+
+    Windows cannot execute a '#!/bin/sh' file itself; use the bash that ships with Git for
+    Windows (git.exe lives in <Git>/cmd, bash in <Git>/bin), as git does when it runs hooks.
+    """
+    if os.name != "nt":
+        return [str(script)]
+    import shutil
+    git = Path(shutil.which("git")).resolve()
+    for bash in (git.parent.parent / "bin" / "bash.exe", git.parent.parent.parent / "bin" / "bash.exe"):
+        if bash.exists():
+            return [str(bash), str(script)]
+    return ["sh", str(script)]

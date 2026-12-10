@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 from clonebook.cli import main
-from conftest import _ENV, make_git_repo
+from conftest import _ENV, make_git_repo, rmtree_force
 
 
 def test_scan_note_list(tree, cb_home, capsys):
@@ -176,11 +176,10 @@ def test_assistant_record_flow(cb_home, tmp_path, capsys):
 
 
 def test_forget_removes_entry_only(cb_home, tmp_path, capsys):
-    import shutil
     repo = make_git_repo(tmp_path / "w" / "old-thing")
     main(["--offline", "roots", "add", str(tmp_path / "w")])
     main(["--offline", "scan"])
-    shutil.rmtree(repo)
+    rmtree_force(repo)
     keep = make_git_repo(tmp_path / "keep" / "kept")
     main(["--offline", "record", str(keep)])
     capsys.readouterr()
