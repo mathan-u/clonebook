@@ -75,7 +75,7 @@ def test_clone_local_bare_repo(cb_home, tmp_path, monkeypatch):
     assert main(["--offline", "clone", str(bare), "--why", "testing", "--from", "http://s"]) == 0
     dest = work / "origin"
     assert (dest / ".git").exists()
-    store = json.loads((cb_home / "store.json").read_text())["repos"]
+    store = json.loads((cb_home / "store.json").read_text(encoding="utf-8"))["repos"]
     (entry,) = store.values()
     assert entry["path"] == str(dest.resolve()) and entry["added_via"] == "cli"
     assert entry["why"] == "testing" and entry["source_url"] == "http://s"
@@ -119,7 +119,7 @@ def test_eof_at_prompt_skips_why(cb_home, tmp_path, monkeypatch):
     monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
     monkeypatch.setattr("builtins.input", lambda *_: (_ for _ in ()).throw(EOFError()))
     assert main(["--offline", "clone", str(bare)]) == 0
-    (entry,) = json.loads((cb_home / "store.json").read_text())["repos"].values()
+    (entry,) = json.loads((cb_home / "store.json").read_text(encoding="utf-8"))["repos"].values()
     assert entry["why"] == ""
 
 
@@ -263,7 +263,7 @@ def test_roots_add_refuses_corrupt_config(cb_home, tmp_path, capsys):
     (cb_home / "config.json").write_text("{oops")
     assert main(["roots", "add", str(tmp_path)]) == 1
     assert "config.json" in capsys.readouterr().err
-    assert (cb_home / "config.json").read_text() == "{oops"
+    assert (cb_home / "config.json").read_text(encoding="utf-8") == "{oops"
 
 
 def test_clone_passes_double_dash(cb_home, tmp_path, monkeypatch):
@@ -285,7 +285,7 @@ def test_version_matches_pyproject():
 
 
 def test_release_workflow_gates_on_tests_and_version():
-    wf = (Path(__file__).resolve().parents[1] / ".github/workflows/release.yml").read_text()
+    wf = (Path(__file__).resolve().parents[1] / ".github/workflows/release.yml").read_text(encoding="utf-8")
     assert "needs: test" in wf and "GITHUB_REF_NAME" in wf and "__version__" in wf
 
 

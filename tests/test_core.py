@@ -93,7 +93,7 @@ def test_scan_marks_github_404_unsafe(cb_home, tmp_path, monkeypatch):
     rows = scan_all(Store(cb_home / "store.json"), [tmp_path / "w"], offline=False)
     assert rows[0]["safe_to_delete"] is False
     assert rows[0]["unsafe_reason"].startswith("GitHub copy not found")
-    cache = json.loads((cb_home / "gh-cache.json").read_text())
+    cache = json.loads((cb_home / "gh-cache.json").read_text(encoding="utf-8"))
     assert cache["github.com/o/deleted"]["missing"] is True
 
 
@@ -109,8 +109,8 @@ def test_scan_never_stores_credentials(cb_home, tmp_path):
     store = Store(cb_home / "store.json")
     rows = scan_all(store, [tmp_path / "w"], offline=True)
     assert "tok3n" not in json.dumps(rows)
-    assert "tok3n" not in (cb_home / "store.json").read_text()
-    assert "tok3n" not in (cb_home / "last_scan.json").read_text()
+    assert "tok3n" not in (cb_home / "store.json").read_text(encoding="utf-8")
+    assert "tok3n" not in (cb_home / "last_scan.json").read_text(encoding="utf-8")
     assert rows[0]["remote"] == "https://github.com/o/secret.git"
 
 
@@ -128,7 +128,7 @@ def test_scan_rows_gone_and_added_via(cb_home, tmp_path):
     assert g["gone"] and g["status"] == "forgotten" and g["safe_to_delete"] is False
     assert g["unsafe_reason"] == "folder no longer exists"
     assert rows[1]["added_via"] == "manual"  # not overwritten by a rescan
-    assert json.loads((cb_home / "last_scan.json").read_text()) == rows
+    assert json.loads((cb_home / "last_scan.json").read_text(encoding="utf-8")) == rows
 
 
 def test_record_zip_and_summary(cb_home, tmp_path):

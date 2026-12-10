@@ -76,7 +76,7 @@ def tmp_env(tmp_path, monkeypatch):
         root=root, env=env, make_bare=make_bare, commit=commit, git=git,
         git_config=lambda k, v: git("config", "--global", k, v),
         git_config_get=get,
-        log=lambda: log.read_text() if log.exists() else "")
+        log=lambda: log.read_text(encoding="utf-8") if log.exists() else "")
 
 
 def _clone(tmp_env, name="dst"):
@@ -159,13 +159,13 @@ def test_chained_hook_runs_and_exit_propagates(tmp_env):
     hook.install()
     ours = hook.template_dir()
     assert (ours / "hooks" / "post-checkout.chained").exists()
-    assert (ours / "info" / "exclude").read_text() == "zzz\n"
+    assert (ours / "info" / "exclude").read_text(encoding="utf-8") == "zzz\n"
     # run our hook directly (inside a real clone) with a fresh-clone style argument
     assert _clone(tmp_env, "pre").returncode in (0, 3)  # git propagates the hook's code
     r = subprocess.run(hook_cmd(ours / "hooks" / "post-checkout") + ["0" * 40, "abc", "1"],
                        env=tmp_env.env, cwd=str(tmp_env.root / "pre"))
     assert r.returncode == 3
-    assert marker.read_text().split()[0] == "0" * 40
+    assert marker.read_text(encoding="utf-8").split()[0] == "0" * 40
     assert wait_for(lambda: "record --via git-hook" in tmp_env.log())
 
 
@@ -257,7 +257,7 @@ def test_uninstall_without_saved_previous_leaves_setting(tmp_env):
     tmp_env.git_config("init.templateDir", "/old")
     hook.install()
     cfg_file = data_dir() / "config.json"
-    cfg = json.loads(cfg_file.read_text())
+    cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
     del cfg["hook_previous_template"]  # e.g. config.json was lost or reset
     cfg_file.write_text(json.dumps(cfg))
     with pytest.raises(hook.HookError, match="init.templateDir"):
@@ -269,6 +269,6 @@ def test_uninstall_with_saved_null_unsets(tmp_env):
     import json
     from clonebook.paths import data_dir
     hook.install()
-    assert json.loads((data_dir() / "config.json").read_text())["hook_previous_template"] is None
+    assert json.loads((data_dir() / "config.json").read_text(encoding="utf-8"))["hook_previous_template"] is None
     hook.uninstall()
     assert tmp_env.git_config_get("init.templateDir") is None

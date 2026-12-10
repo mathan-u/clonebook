@@ -56,7 +56,7 @@ def test_atomic_write_retries_permission_error(tmp_path, monkeypatch):
         return real(a, b)
     monkeypatch.setattr(os, "replace", flaky)
     atomic_write_text(tmp_path / "f.json", "hello")
-    assert (tmp_path / "f.json").read_text() == "hello" and len(calls) == 3
+    assert (tmp_path / "f.json").read_text(encoding="utf-8") == "hello" and len(calls) == 3
 
 
 def test_atomic_write_gives_up_after_a_while(tmp_path, monkeypatch):
